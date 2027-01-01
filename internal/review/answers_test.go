@@ -45,6 +45,15 @@ func reply(answer, text string, sources ...string) []byte {
 	return document
 }
 
+// replies says no with two claims, each a text and its source, or "" for none.
+func replies(first, firstSource, second, secondSource string) []byte {
+	claim := func(text, source string) any {
+		return map[string]any{"text": text, "sources": slices.DeleteFunc([]string{source}, func(source string) bool { return source == "" })}
+	}
+	document, _ := json.Marshal(map[string]any{"answer": "no", "claims": []any{claim(first, firstSource), claim(second, secondSource)}})
+	return document
+}
+
 func TestAnswersThatCount(t *testing.T) {
 	t.Parallel()
 
@@ -62,8 +71,22 @@ func TestAnswersThatCount(t *testing.T) {
 		"a place in a stranger's":    {review.BreakingChanges, reply("no", "cache.size is not used.", "docs/fake.md:9"), "not shown", 0},
 		"another address":            {review.BreakingChanges, reply("no", "cache.size is not used.", "https://example.com/"), "not shown", 0},
 		"without a source":           {review.BreakingChanges, reply("no", "cache.size is not used."), "no source", 0},
-		"names nothing":              {review.BreakingChanges, reply("no", "All of it looks fine to me.", notesURL), "names nothing", 0},
+		"names nothing":              {review.BreakingChanges, reply("no", "All of it looks fine to me.", notesURL), "names anything", 0},
 		"repeats the example":        {review.BreakingChanges, reply("no", "One short sentence.", notesURL), "repeats", 0},
+		"one claim is specific":      {review.BreakingChanges, replies("All of it looks fine to me.", notesURL, "cache.size is not set.", notesURL), "", 2},
+		"one claim has a source":     {review.BreakingChanges, replies("Nothing else uses it.", "", "cache.size is not set.", notesURL), "", 1},
+		"only together":              {review.BreakingChanges, replies("All of it looks fine to me.", notesURL, "cache.size is not set.", ""), "no source", 0},
+		"a vague claim cites more":   {review.BreakingChanges, replies("All of it looks fine to me.", "docs/fake.md:9", "cache.size is not set.", notesURL), "not shown", 0},
+		"lines in a list":            {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1,2"), "", 2},
+		"a list with another line":   {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1,9"), "not shown", 0},
+		"from place to place":        {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1-app/[ID]/web.yaml:2"), "", 1},
+		"a range around the lines":   {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1-40"), "", 1},
+		"a range beside the lines":   {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:3-40"), "not shown", 0},
+		"words after the place":      {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:2 sets no size"), "", 1},
+		"a file":                     {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml"), "", 1},
+		"a stranger's file":          {review.BreakingChanges, reply("no", "cache.size is not used.", "docs/fake.md"), "not shown", 0},
+		"a directory":                {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]"), "not shown", 0},
+		"not here by a whole file":   {review.Migrations, reply("not-here", "The store is postgres, as app/[ID]/web.yaml says.", "app/[ID]/web.yaml"), "not shown", 0},
 		"without a claim":            {review.BreakingChanges, []byte(`{"answer":"no","claims":[]}`), "no claim", 0},
 		"an empty claim":             {review.BreakingChanges, reply("no", " ", notesURL), "empty", 0},
 		"another reply":              {review.BreakingChanges, reply("not-here", "cache.size is not used.", notesURL), "does not have", 0},

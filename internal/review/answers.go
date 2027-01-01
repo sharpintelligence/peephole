@@ -202,10 +202,12 @@ func (b Brief) Schema() ([]byte, error) {
 	}, "answer", "claims"), json.Deterministic(true))
 }
 
-// Read checks an answer. One that lets the update pass counts only if each of
-// its claims names something from the material and has sources, all of which
-// were shown. One that does not counts however it is worded, and loses only
-// the claims and sources that say nothing.
+// Read checks an answer as a whole. One that lets the update pass counts if at
+// least one of its claims names something from the material and has a source,
+// and if everything it cites was shown. How its other claims are worded does
+// not matter: the agent was asked for its judgment. One that does not let the
+// update pass counts however it is worded, and loses only the claims and
+// sources that say nothing.
 func (b Brief) Read(data []byte) (Answer, *RefusedAnswer) {
 	var answer Answer
 	if err := json.Unmarshal(data, &answer, json.RejectUnknownMembers(true)); err != nil {
@@ -226,28 +228,35 @@ func (b Brief) Read(data []byte) (Answer, *RefusedAnswer) {
 	}) {
 		return refuse("it has too many claims or sources, or a claim that is empty or too long")
 	}
-	kept := []Claim{}
+	kept, specific, problem := []Claim{}, false, "it has no claim"
 	for _, claim := range answer.Claims {
-		shown := slices.DeleteFunc(append([]string{}, claim.Sources...), func(source string) bool { return !b.shows(RestoreSource(source)) })
+		shown := []string{}
+		for _, source := range claim.Sources {
+			found := b.find(source, answer.Reply == NotHere)
+			if len(found) == 0 && allows {
+				return refuse("a claim has a source that is not shown")
+			}
+			shown = append(shown, found...)
+		}
+		shown = slices.Compact(shown[:min(len(shown), maxSources)])
 		repeats := b.repeatsInstructions(claim.Text)
 		switch {
-		case !allows && repeats:
-			continue
-		case !allows:
 		case repeats:
-			return refuse("a claim only repeats the instructions")
-		case !b.namesMaterial(claim.Text):
-			return refuse("a claim names nothing from the text it is about")
-		case len(claim.Sources) == 0:
-			return refuse("a claim has no source")
-		case len(shown) < len(claim.Sources):
-			return refuse("a claim has a source that is not shown")
+			problem = "no claim counts, because one only repeats the instructions"
+			continue
+		case allows && len(shown) == 0:
+			problem = "no claim counts, because one has no source"
+			continue
+		case b.namesMaterial(claim.Text):
+			specific = true
+		default:
+			problem = "no claim names anything from the text it is about"
 		}
 		kept = append(kept, Claim{Text: claim.Text, Sources: shown})
 	}
 	answer.Claims = kept
-	if allows && len(kept) == 0 {
-		return refuse("it has no claim")
+	if allows && !specific {
+		return refuse(problem)
 	}
 	if answer.Reply == NotHere {
 		supported := Report{Recommendation: Approve, Risk: LowRisk, Answers: map[Question]Answer{b.Question: answer}}

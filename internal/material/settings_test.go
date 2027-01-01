@@ -63,7 +63,7 @@ func TestSettingsThatCannotAllBeShownAreAGap(t *testing.T) {
 	const container = "image: ghcr.io/acme/operator:1.2.5\nargs:\n"
 	for name, test := range map[string]struct{ text, want string }{
 		"as many as are shown": {container + strings.Repeat("  - x\n", 299), ""},
-		"one too many":         {container + strings.Repeat("  - x\n", 300), "more lines that can set up an update than are shown (values.yaml)"},
+		"one too many":         {container + strings.Repeat("  - x\n", 300), "more lines that can set up an updated image than are shown (values.yaml)"},
 		"a long line":          {container + "  - " + strings.Repeat("x", 1100), ""},
 		"a line for no prompt": {container + "  - " + strings.Repeat("x", 49<<10), "it was cut to fit this prompt"},
 	} {
@@ -127,7 +127,7 @@ func TestAnImageUnderAnotherKeyShowsTheWholeDocument(t *testing.T) {
 	}
 	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"values.yaml": "web: " + pin + "\nargs:\n" + strings.Repeat("  - x\n", 300)}), files: []change.File{{Path: "values.yaml", Patch: "+x"}}})
 	update.Files = []string{"values.yaml"}
-	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "more lines that can set up an update than are shown (values.yaml)") {
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "more lines that can set up an updated image than are shown (values.yaml)") {
 		t.Errorf("obstacles = %q", found.obstacles)
 	}
 }

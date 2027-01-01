@@ -37,7 +37,7 @@ const (
 	mentionsBinary      = "a file that mentions an update is not text and is not shown"
 	mentionsCut         = "a file mentions an update on more lines than are shown"
 	mentionsMerges      = "a file with the old version of an image merges YAML mappings in a way that is not searched"
-	mentionsSettings    = "a file has more lines that can set up an update than are shown"
+	mentionsSettings    = "a changed file has more lines that can set up an updated image than are shown"
 	mentionsLeftOut     = "there are more files that mention an update than are shown"
 	mentionsLineTooLong = "a line that has to be read is too long to show"
 	mentionsEncrypted   = "an encrypted file that mentions an update still has its old version where that can be read"
@@ -135,7 +135,6 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 			if changed {
 				settings = settingsIn(name, content, snapshot.Updates)
 			}
-			settings = slices.Compact(slices.Sorted(slices.Values(slices.Concat(settings, packageSettingsIn(name, content, snapshot.Updates)))))
 			result.mentions = search(&result.gaps, name, content, looked, snapshot.Updates, changed, settings)
 		}
 	})
@@ -271,7 +270,7 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsSubmodule, name)
 	}
 	lowered := strings.ToLower(string(content))
-	if !changed && len(settings) == 0 && !wanted.anywhereIn(lowered) {
+	if !changed && !wanted.anywhereIn(lowered) {
 		return found
 	}
 	lines := strings.Split(string(content), "\n")
@@ -283,9 +282,6 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	level := besideAPin
 	if !changed {
 		level = named.relevance()
-	}
-	if len(settings) > 0 {
-		level = max(level, besideAPin)
 	}
 	isText := bytes.IndexByte(content, 0) < 0
 	switch {

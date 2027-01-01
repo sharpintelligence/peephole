@@ -347,7 +347,6 @@ func NewBundlesWithoutCode(snapshot facts.Snapshot, material Material) ([]Bundle
 }
 
 func newBundles(snapshot facts.Snapshot, material Material, alone bool) ([]Bundle, error) {
-	noPreview := material.turnsOnNoPreview()
 	notes := divide(material.ReleaseNotes, describeNote)
 	var lines [][]Mention
 	if len(material.OtherLines) > 0 {
@@ -364,7 +363,7 @@ func newBundles(snapshot facts.Snapshot, material Material, alone bool) ([]Bundl
 		material.Miss(MentionsSection, tooManyLines, fmt.Sprintf("%d lines", countText(material.OtherLines)))
 	}
 	material.OtherLines = []Mention{}
-	place := place{Parts: len(notes) + len(lines), NoteParts: len(notes), Alone: alone, NoPreview: noPreview}
+	place := place{Parts: len(notes) + len(lines), NoteParts: len(notes), Alone: alone}
 	bundles := make([]Bundle, 0, place.Parts)
 	add := func(material Material, questions []Question) error {
 		place.Part++
@@ -393,10 +392,10 @@ func newBundles(snapshot facts.Snapshot, material Material, alone bool) ([]Bundl
 
 // place is where a bundle stands among the parts of its review. The parts with
 // release notes come first. Alone says that the prompts leave out what code
-// has checked. NoPreview is about the lines of all parts.
+// has checked.
 type place struct {
 	Part, Parts, NoteParts int
-	Alone, NoPreview       bool
+	Alone                  bool
 }
 
 func newBundle(snapshot facts.Snapshot, material Material, questions []Question, at place) (Bundle, error) {
@@ -510,18 +509,6 @@ type promptData struct {
 	BuiltAndMore bool
 	Released     bool
 	Hosted       bool
-}
-
-// previews are words with which a program turns on what is not finished.
-var previews = regexp.MustCompile(`(?i)preview|experimental|unstable`)
-
-// turnsOnNoPreview reports whether everything of the repository was read in
-// full and has none of these words.
-func (m Material) turnsOnNoPreview() bool {
-	missing := slices.ContainsFunc(m.Gaps, func(gap Gap) bool { return gap.Section == MentionsSection })
-	return !missing && len(m.NotShown) == 0 && !slices.ContainsFunc(slices.Concat(m.Mentions, m.OtherLines), func(line Mention) bool {
-		return line.More.Within || previews.MatchString(line.Text)
-	})
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {

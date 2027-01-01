@@ -504,6 +504,7 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge t
 		return conclusion{}, err
 	}
 	c.options.Policy.SettleTags(&snapshot)
+	c.options.Policy.SettleRollback(&snapshot)
 	known.Subject = snapshot.Subject
 	previous, err := c.options.Store.SaveSnapshot(ctx, lease, snapshot)
 	if err != nil {

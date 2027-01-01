@@ -103,6 +103,10 @@ type RollbackReport struct {
 	Diff          string           `json:"diff,omitempty"`
 	DiffTruncated bool             `json:"diff_truncated,omitempty"`
 	Tools         []string         `json:"tools,omitempty"`
+
+	// DeploysNothing means that the policy says so of everything the change
+	// updates, and that nothing was rendered.
+	DeploysNothing bool `json:"deploys_nothing,omitempty"`
 }
 
 // NewRollbackReport returns a report that holds the given reasons.

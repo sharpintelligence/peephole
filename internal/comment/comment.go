@@ -158,6 +158,9 @@ func writeRollback(write func(string, ...any), report *facts.RollbackReport) {
 		return
 	}
 	write("\n**Rollback**: %s\n\n", report.Result)
+	if report.DeploysNothing {
+		write("The policy says that nothing is deployed from the files that change.\n\n")
+	}
 	for index, reason := range report.Reasons {
 		if index == listLimit {
 			write("- and %d more\n", len(report.Reasons)-listLimit)

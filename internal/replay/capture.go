@@ -417,6 +417,7 @@ func (r *recorder) lookOnce(ctx context.Context) (view, error) {
 	}
 	r.missScans(snapshot)
 	r.policy.SettleTags(&snapshot)
+	r.policy.SettleRollback(&snapshot)
 	if err := r.refuseOtherSources(snapshot); err != nil {
 		return view{}, err
 	}

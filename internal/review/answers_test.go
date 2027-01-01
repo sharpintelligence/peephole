@@ -45,6 +45,16 @@ func reply(answer, text string, sources ...string) []byte {
 	return document
 }
 
+// replies says no with two claims, of which the second is specific. A source of
+// "" is none.
+func replies(first, firstSource, secondSource string) []byte {
+	claim := func(text, source string) any {
+		return map[string]any{"text": text, "sources": slices.DeleteFunc([]string{source}, func(source string) bool { return source == "" })}
+	}
+	document, _ := json.Marshal(map[string]any{"answer": "no", "claims": []any{claim(first, firstSource), claim("cache.size is not set.", secondSource)}})
+	return document
+}
+
 func TestAnswersThatCount(t *testing.T) {
 	t.Parallel()
 
@@ -62,8 +72,32 @@ func TestAnswersThatCount(t *testing.T) {
 		"a place in a stranger's":    {review.BreakingChanges, reply("no", "cache.size is not used.", "docs/fake.md:9"), "not shown", 0},
 		"another address":            {review.BreakingChanges, reply("no", "cache.size is not used.", "https://example.com/"), "not shown", 0},
 		"without a source":           {review.BreakingChanges, reply("no", "cache.size is not used."), "no source", 0},
-		"names nothing":              {review.BreakingChanges, reply("no", "All of it looks fine to me.", notesURL), "names nothing", 0},
+		"names nothing":              {review.BreakingChanges, reply("no", "All of it looks fine to me.", notesURL), "names anything", 0},
 		"repeats the example":        {review.BreakingChanges, reply("no", "One short sentence.", notesURL), "repeats", 0},
+		"one claim is specific":      {review.BreakingChanges, replies("All of it looks fine to me.", notesURL, notesURL), "", 2},
+		"one claim has a source":     {review.BreakingChanges, replies("Nothing else uses it.", "", notesURL), "", 1},
+		"only together":              {review.BreakingChanges, replies("All of it looks fine to me.", notesURL, ""), "no source", 0},
+		"a vague claim cites more":   {review.BreakingChanges, replies("All of it looks fine to me.", "docs/fake.md:9", notesURL), "not shown", 0},
+		"lines in a list":            {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1,2"), "", 2},
+		"a list with another line":   {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1,9"), "not shown", 0},
+		"from place to place":        {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1-app/[ID]/web.yaml:2"), "", 1},
+		"a range around the lines":   {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1-40"), "", 1},
+		"a range beside the lines":   {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:3-40"), "not shown", 0},
+		"words after the place":      {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:2 sets no size"), "not shown", 0},
+		"another place after it":     {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:2 and docs/fake.md:9"), "not shown", 0},
+		"another file after it":      {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:2 and README.md"), "not shown", 0},
+		"another line after it":      {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1 and 9"), "not shown", 0},
+		"another address after it":   {review.BreakingChanges, reply("no", "cache.size is not used.", notesURL+" and https://example.com/x"), "not shown", 0},
+		"a remark after an address":  {review.BreakingChanges, reply("no", "cache.size is not used.", notesURL+" says so"), "not shown", 0},
+		"lines after a file":         {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml lines 40-50"), "not shown", 0},
+		"lines of an address":        {review.BreakingChanges, reply("no", "cache.size is not used.", notesURL+":1-3"), "not shown", 0},
+		"not here by a wide range":   {review.Migrations, reply("not-here", "The store is postgres, as app/[ID]/web.yaml says.", "app/[ID]/web.yaml:1-9999"), "not shown", 0},
+		"not here by a list":         {review.Migrations, reply("not-here", "The store is postgres, as app/[ID]/web.yaml says.", "app/[ID]/web.yaml:1,2"), "not shown", 0},
+		"a file name after it":       {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:2 and Makefile"), "not shown", 0},
+		"a file":                     {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml"), "", 1},
+		"a stranger's file":          {review.BreakingChanges, reply("no", "cache.size is not used.", "docs/fake.md"), "not shown", 0},
+		"a directory":                {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]"), "not shown", 0},
+		"not here by a whole file":   {review.Migrations, reply("not-here", "The store is postgres, as app/[ID]/web.yaml says.", "app/[ID]/web.yaml"), "not shown", 0},
 		"without a claim":            {review.BreakingChanges, []byte(`{"answer":"no","claims":[]}`), "no claim", 0},
 		"an empty claim":             {review.BreakingChanges, reply("no", " ", notesURL), "empty", 0},
 		"another reply":              {review.BreakingChanges, reply("not-here", "cache.size is not used.", notesURL), "does not have", 0},
@@ -170,5 +204,27 @@ func TestTheVerdictFollowsFromTheAnswers(t *testing.T) {
 	delete(outcomes, review.CompanionPins)
 	if _, err := askedBundle(t).Conclude("pi", outcomes); !errors.Is(err, review.ErrNoVerdict) {
 		t.Errorf("a question that was not asked: %v", err)
+	}
+}
+
+func TestOnlyLinesThatWereShownAreRecorded(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("a", 595) + "/b"
+	bundle, err := newBundle(facts.Snapshot{}, review.Material{Mentions: []review.Mention{
+		{Path: "a.yaml", Line: 1, Text: "image: web:1.2.4"}, {Path: "a.yaml", Line: 2, Text: "port: 1"}, {Path: "a.yaml", Line: 900, Text: "size: 2"}, {Path: long, Line: 7, Text: "x: 1"}, {Path: long, Line: 8, Text: "y: 1"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for source, want := range map[string][]string{"a.yaml": {"a.yaml:1-2", "a.yaml:900"}, "a.yaml:2-1000": {"a.yaml:2", "a.yaml:900"}, "a.yaml:1-899": {"a.yaml:1-2"}, "a.yaml:2,900": {"a.yaml:2", "a.yaml:900"}} {
+		answer, refused := briefOn(t, bundle, review.BreakingChanges).Read(reply("no", "web:1.2.4 is used in a.yaml.", source))
+		if refused != nil || !slices.Equal(answer.Claims[0].Sources, want) {
+			t.Errorf("%s: %+v, %v", source, answer, refused)
+		}
+	}
+	answer, refused := briefOn(t, bundle, review.BreakingChanges).Read(reply("no", "web:1.2.4 is used in a.yaml.", long))
+	if refused == nil && slices.ContainsFunc(answer.Claims[0].Sources, func(source string) bool { return !review.ValidSource(source) }) {
+		t.Errorf("recorded %q", answer.Claims[0].Sources)
 	}
 }

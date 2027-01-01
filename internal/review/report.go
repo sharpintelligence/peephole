@@ -25,13 +25,15 @@ const (
 	// MaxReportBytes limits the size of a submitted verdict.
 	MaxReportBytes = 256 << 10
 
-	maxModelLength     = 120
-	maxSummaryLength   = 600
-	maxClaimLength     = 600
-	maxSourceLength    = 600
-	maxClaims          = 20
-	maxSources         = 10
-	maxUnchecked       = 50
+	maxModelLength   = 120
+	maxSummaryLength = 600
+	maxClaimLength   = 600
+	maxSourceLength  = 600
+	maxClaims        = 20
+	maxSources       = 10
+	maxUnchecked     = 50
+	// maxNoteLength leaves room for the ellipsis of a note that is cut.
+	maxNoteLength      = maxClaimLength - 1
 	longestPlace       = 10
 	secureScheme       = "https"
 	noUsableSourceNote = "no usable source: "

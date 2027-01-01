@@ -249,7 +249,7 @@ peephole does not check that the result compiles. Your required checks do that, 
 
 Off until a rule names `pypi`; the `package-file` reason says so. With such a rule peephole compares a changed `uv.lock` with its old text and with what [pypi.org](https://pypi.org) states about the releases it names ([ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md)). It runs no package manager, and never downloads, builds or runs a package. The only other input is what pypi.org answers about a release.
 
-**Only the version and the files of a package may change.** Both texts must consist of the lines uv writes; this is no TOML reader, and any other line needs a person. In a `[[package]]` block whose name and whose source, `https://pypi.org/simple`, are the same before and after, the `version` line, the `sdist` line and the lines inside `wheels` may differ. With those taken out, both texts must be equal, character by character.
+**Only the version and the files of a package may change.** Both texts must consist of the lines uv writes; this is no TOML reader, and any other line needs a person. In a `[[package]]` block whose name and whose source, `https://pypi.org/simple`, are the same before and after, the `version` line, the `sdist` line and the lines inside `wheels` may differ. With those taken out, both texts must be equal, character by character, except for a requirement that `pyproject.toml` raises as well, described below.
 
 | What happens in the lock file | Result |
 | --- | --- |
@@ -257,13 +257,14 @@ Off until a rule names `pypi`; the `package-file` reason says so. With such a ru
 | A lower version, or one that is not plain numbers: a pre-release, post-release, development release, epoch or local version | A person |
 | A package is added or removed, or a name has two blocks | A person |
 | A package from another index, git, a URL or a path changes | A person. Nobody is asked about it. |
-| An edge, marker, extra or group changes, or a line above the packages such as `requires-python` | A person |
+| The `pyproject.toml` beside it raises the version in a requirement to the one the package moves to, and the lock file repeats it | Part of the update of that package |
+| An edge, marker, extra or group changes otherwise, or a line above the packages such as `requires-python` | A person |
 | A wheel of the package is named as an older release names it, with the name of the project in capital letters or with `-`, `_` or `.` between its words, such as `Acme.Example_Glob-3.4.1-py3-none-any.whl` | Accepted: pypi.org takes these names for the same project, and it is asked about that very file |
 | A wheel, in either block, whose file name starts with anything else than such a name, a hyphen, the version as the `version` line writes it and a hyphen: `3.4.1.0` is not `3.4.1` | A person |
 | The new block has no wheel with the tags of a wheel the old block names, such as `cp313-cp313-win_amd64`, or one of the two names no wheel at all. Tags with a dot between them may come in another order: `manylinux2014_x86_64.manylinux_2_17_x86_64` is `manylinux_2_17_x86_64.manylinux2014_x86_64` | A person: the source archive would be built there, which runs code no check covers |
 | More than 20 packages move, or the file is larger than 8 MiB | A person |
 
-The pull request must change nothing but one `uv.lock`. A person is needed if it also changes `pyproject.toml` or any other file, if it changes several `uv.lock` files, adds or removes one, or if the file is a link, a submodule or has another mode. The reason names the package and the line.
+The pull request must change nothing but one `uv.lock` and, if it raises requirements, the `pyproject.toml` beside it. In that file only the version in a requirement such as `"acme-example-glob>=3.4.0",` may differ, with `>=` or `==`. The new version must be the one `uv.lock` moves the package to, and `uv.lock` must say the same about the project. The `paths` of the rule must then cover both files. A person is needed for every other change of `pyproject.toml`, among them one in `[build-system]` or `[tool.uv]` and one in a dependency group that another group includes, if any other file changes, if the pull request changes several `uv.lock` files, adds or removes one, or if the file is a link, a submodule or has another mode. The reason names the package and the line.
 
 **Every package that moves is an update of its own**, with its own rule, soak, vulnerability check and bad-release check, whatever the title says and whether the project names the package or only other packages depend on it. A package nobody named is still installed and can be imported.
 

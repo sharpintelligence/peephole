@@ -3,6 +3,8 @@ package uvlock_test
 import (
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -141,5 +143,39 @@ func TestWrittenLikeUv(t *testing.T) {
 	want := lockOf(t, requires, "acme-example-match 1.0.1", "acme-example-brace 2.1.0", "acme-example-fast 1.1.0", "acme-example-source 1.0.0", "acme-example-glob 3.4.1")
 	if after.lock != want {
 		t.Errorf("uv writes\n%s\nand the tests\n%s", after.lock, want)
+	}
+}
+
+// asking returns the pyproject.toml of a project that names one package twice,
+// written over several lines as people and bots write it.
+func asking(glob string) string {
+	return "[project]\nname = \"" + appName + "\"\nversion = \"0.1.0\"\nrequires-python = \">=3.9\"\ndependencies = [\n    \"Acme_Example.Glob>=" + glob + "\",\n    \"acme-example-brace>=2.0.0\",\n]\n" +
+		"\n[dependency-groups]\ndev = [\n    \"acme-example-glob==" + glob + " ; python_version >= '3.9'\",\n]\n"
+}
+
+func TestUvLocksARaisedRequirement(t *testing.T) {
+	t.Parallel()
+
+	before := project{index: newIndex(t, "acme-example-glob 3.4.0", "acme-example-brace 2.0.0"), directory: t.TempDir()}
+	write := func(p project, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(p.directory, "pyproject.toml"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(before, asking("3.4.0"))
+	before = before.run(t, "lock")
+	after := before.with(t, before.lock)
+	write(after, asking("3.4.1"))
+	after = after.upgrade(t, []string{"acme-example-glob"}, "acme-example-glob 3.4.1", "acme-example-brace 2.1.0")
+
+	result := uvlock.CompareWithProject([]byte(before.lock), []byte(after.lock), uvlock.Project{Before: []byte(asking("3.4.0")), After: []byte(asking("3.4.1"))})
+	if len(result.Problems) > 0 || !slices.Equal(summary(result), []string{"glob 3.4.0->3.4.1 direct"}) || !result.Moved[0].Raised {
+		t.Fatalf("result = %+v\n%s", result, after.lock)
+	}
+	mustAgree(t, before, after, result)
+
+	if result := uvlock.Compare([]byte(before.lock), []byte(after.lock)); len(result.Problems) == 0 {
+		t.Error("the lock file alone was accepted, though it says something else about the project")
 	}
 }

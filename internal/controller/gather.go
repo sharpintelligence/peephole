@@ -326,10 +326,14 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		}
 	}
 	var lockFiles []change.File
+	var project *change.File
 	if g.policy != nil && g.policy.Names(subject.Repository, facts.PyPI) {
 		isLockFile := func(file change.File) bool { return uvlock.Reads(file.Path) }
 		lockFiles = slices.DeleteFunc(slices.Clone(files), func(file change.File) bool { return !isLockFile(file) })
-		files = slices.DeleteFunc(files, isLockFile)
+		files, project = takeProject(slices.DeleteFunc(files, isLockFile), lockFiles)
+		if project != nil {
+			result.packageFiles = append(result.packageFiles, project.Path)
+		}
 		for _, file := range lockFiles {
 			result.packageFiles = append(result.packageFiles, file.Path)
 		}
@@ -365,7 +369,7 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		}
 	}
 	if len(lockFiles) > 0 {
-		if err := g.addLocks(ctx, subject, known, lockFiles, len(comparison.Files) == 1, &result); err != nil {
+		if err := g.addLocks(ctx, subject, known, lockFiles, project, len(files) == 0 && len(moduleFiles)+len(toolFiles) == 0, &result); err != nil {
 			return result, err
 		}
 	}

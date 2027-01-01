@@ -89,11 +89,20 @@ Putting these into the old text must give the new text exactly, character by cha
 
 **A person is needed for** an added or removed block; a name with two blocks, in either text; a changed block with any other source, before or after; a link, a submodule or a changed file mode; and for each of these, which stay outside the list for the reason given:
 
-- **`pyproject.toml` or any other file in the same pull request.** A direct pin that moves with its lock needs a second file read and a comparison of the requirement lines of the project with `[package.metadata]`. No such update was seen held.
-- **Any change to an edge, marker, extra, group, `[package.metadata]` or top-level line**, also one that equals what the metadata of the new version states. It changes what is installed (T5), and judging it means reading requirement lines and markers. No such update was seen held.
+- **Any other file in the same pull request**, and any other change of `pyproject.toml` than the one below.
+- **Any other change to an edge, marker, extra, group, `[package.metadata]` or top-level line**, also one that equals what the metadata of the new version states. It changes what is installed (T5), and judging it means reading requirement lines and markers. No such update was seen held.
 - **A wheel of the old block without its counterpart in the new one**, also where the new release has no such wheel. On a platform whose wheel is gone, an installation builds the sdist, which runs the build code of the package, or fails, and nothing in the pull request says on which platforms the repository installs.
 - **Several `uv.lock` files.** No such update was seen held.
 - **A version that the file name of a wheel or the answer of pypi.org writes differently from the lock**, such as zeros at the end or in front of a number of a calendar version. Accepting it means reading a version grammar. No such update was seen held.
+
+**The `pyproject.toml` beside the lock file may raise the versions in its requirements.** Bots raise `"acme-example-glob>=3.4.0",` to `"acme-example-glob>=3.4.1",` together with the lock file. Such a change is accepted only if all of this holds:
+
+- Both texts of `pyproject.toml` have the same number of lines, and a line that differs is one quoted requirement with `>=` or `==` and one version of digits and dots, in which nothing but that version differs: not the name, extras, operator, marker or the space around it. It is compared as text and never read as TOML.
+- The line stands below `[project]`, `[project.optional-dependencies]` or `[dependency-groups]`, with no other line that starts with `[` in between. What a build or a tool requires, as in `[build-system]` or `[tool.uv]`, needs a person: it is not installed from the lock file.
+- The lock file changes the same requirements in the block of the project itself, whose source is the directory of the lock file: the same packages, operators, old and new versions, each as often. uv repeats the requirements of a dependency group in every group that includes it, so raising one of those needs a person.
+- Each new version is the one the lock file moves that package to, and higher than the old one. So the project asks for nothing that the lock file does not install, and every version it names was compared with the index and soaked.
+
+A rule must then match both paths. For a library, a raised lower limit also binds the projects that depend on it. A repository that publishes a library can leave `pyproject.toml` out of the paths of its rule, and a person then decides.
 
 **Names leave peephole** only for blocks whose source is pypi.org before and after. A block from another index is never asked about. If the comparison of the two texts or the files of the pull request speak against the lock file in any way, no package of it becomes an update and nothing is asked.
 
@@ -332,7 +341,7 @@ Option H was chosen, because a package nobody named is still code that runs.
 
 - Lock-only updates of existing pypi.org packages can be approved where a rule allows them; a person no longer compares hashes.
 - pypi.org becomes an outbound dependency and a trusted party for file hashes, upload times and known vulnerabilities, among them reported malware. No second advisory source is asked. The names of packages whose source is pypi.org are sent there.
-- Updates that change edges, add packages, come from another index or come with a change to `pyproject.toml` stay with a person. So do a release that drops a wheel the old one had and a version that is written in two ways.
+- Updates that change edges, add packages, come from another index or come with any other change to `pyproject.toml` than a raised version stay with a person. So do a release that drops a wheel the old one had and a version that is written in two ways.
 - A new line form in a later uv version sends every lock to a person until the patterns and the judge follow.
 - uv becomes a pinned tool of the test suite.
 - A release or a named file that pypi.org took away and gave back waits a full soak again, also after one false "not found". A gap in which peephole did not ask is not noticed. Neither is that of a single file that pypi.org did not state for a version it had before peephole first saw that file: such a file is not recorded as missing, because a lock file can name any number of files that do not exist.

@@ -102,6 +102,39 @@ func TestALockFileUpdateIsApprovedByTheCode(t *testing.T) {
 	}
 }
 
+// TestAProjectThatAsksForTheNewVersion needs a rule for both files, like any
+// update that changes two.
+func TestAProjectThatAsksForTheNewVersion(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		paths   string
+		outcome policy.Outcome
+		codes   string
+	}{
+		"a rule for both files":         {`["**/uv.lock", "**/pyproject.toml"]`, policy.Merge, "verdict-missing"},
+		"a rule for the lock file only": {`["**/uv.lock"]`, policy.NeedsPerson, "not-allowed verdict-missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, _ := withLock(t, strings.Replace(lockPolicy, `["**/uv.lock"]`, test.paths, 1))
+			f.gitHub.comparison.Files = append(f.gitHub.comparison.Files, change.File{Path: "pyproject.toml", SHA: head + " pyproject.toml", Status: "modified"})
+			f.gitHub.pulls[0].ChangedFiles = 2
+			for commit, release := range map[string]string{"fork": "3.4.0", head: "3.4.1"} {
+				f.gitHub.contents[commit+" pyproject.toml"] = "[project]\ndependencies = [\n    \"acme-example-glob>=" + release + "\",\n]\n"
+				f.gitHub.contents[commit+" uv.lock"] += "\n[package.metadata]\nrequires-dist = [{ name = \"acme-example-glob\", specifier = \">=" + release + "\" }]\n"
+			}
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.latest(t); got.codeOutcome != test.outcome || got.codes != test.codes {
+				t.Errorf("decision = %+v, want %s because of %s", got, test.outcome, test.codes)
+			}
+		})
+	}
+}
+
 func TestLockFileChangesThatAreNotApproved(t *testing.T) {
 	t.Parallel()
 
@@ -123,7 +156,17 @@ func TestLockFileChangesThatAreNotApproved(t *testing.T) {
 	}{
 		{"no rule names pypi", policyText, func(*fixture, *pypitest.Index) {}, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock: not checked, because no rule for this repository names pypi", false},
 		{"a rule for another repository", strings.Replace(lockPolicy, "acme/shop], datasources: [pypi]", "acme/other], datasources: [pypi]", 1), func(*fixture, *pypitest.Index) {}, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock: not checked, because no rule for this repository names pypi", false},
-		{"the manifest changes too", lockPolicy, func(f *fixture, _ *pypitest.Index) { also(f, "pyproject.toml", "modified") }, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock is compared only if it is the only file that changes", false},
+		{"the manifest changes otherwise", lockPolicy, func(f *fixture, _ *pypitest.Index) { also(f, "pyproject.toml", "modified") }, policy.NeedsPerson, "no-update unexpected-change", "only the lowest or the exact version of a package in a list of requirements may differ", false},
+		{"the manifest is new", lockPolicy, func(f *fixture, _ *pypitest.Index) { also(f, "pyproject.toml", "added") }, policy.NeedsPerson, "no-update unexpected-change", "pyproject.toml is compared only if it exists before and after", false},
+		{"the manifest is a link", lockPolicy, func(f *fixture, _ *pypitest.Index) {
+			also(f, "pyproject.toml", "modified")
+			f.gitHub.modes = map[string]string{"fork pyproject.toml": "120000", head + " pyproject.toml": "120000"}
+		}, policy.NeedsPerson, "no-update unexpected-change", "(file mode) pyproject.toml is a link", false},
+		{"the manifest of another lock file", lockPolicy, func(f *fixture, _ *pypitest.Index) { also(f, "tools/pyproject.toml", "modified") }, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock is compared only if nothing else changes but the pyproject.toml beside it", false},
+		{"the manifest and another file", lockPolicy, func(f *fixture, _ *pypitest.Index) {
+			also(f, "pyproject.toml", "modified")
+			also(f, "app.py", "modified")
+		}, policy.NeedsPerson, "no-update unexpected-change", "uv.lock is compared only if nothing else changes but the pyproject.toml beside it", false},
 		{"a second lock file", lockPolicy, func(f *fixture, _ *pypitest.Index) { also(f, "tools/uv.lock", "modified") }, policy.NeedsPerson, "no-update unexpected-change", "several uv.lock files change", false},
 		{"a new lock file", lockPolicy, func(f *fixture, _ *pypitest.Index) { f.gitHub.comparison.Files[0].Status = "added" }, policy.NeedsPerson, "no-update unexpected-change", "uv.lock is compared only if it exists before and after", false},
 		{"a link", lockPolicy, func(f *fixture, _ *pypitest.Index) {

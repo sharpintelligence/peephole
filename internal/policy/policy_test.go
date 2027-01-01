@@ -2,6 +2,7 @@ package policy_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,8 +24,11 @@ func TestParseRefuses(t *testing.T) {
 		{"unknown field", "version: 1\n", "version: 1\nallow_everything: true\n", "allow_everything"},
 		{"compiled rule switched off", "version: 1\n", "version: 1\ndisable: [foreign-push]\n", "disable"},
 		{"repeated field", "version: 1\n", "version: 1\nversion: 1\n", "already defined"},
-		{"no bot id", "id: 4242, ", "", "update_bot needs id"},
-		{"no bot login", `, login: "update-bot[bot]"`, "", "update_bot needs id"},
+		{"no bot id", "id: 4242, ", "", "an update bot needs id"},
+		{"no bot login", `, login: "update-bot[bot]"`, "", "an update bot needs id"},
+		{"no bot", `update_bot: {id: 4242, login: "update-bot[bot]"}`, "", "either update_bot or update_bots"},
+		{"one bot and a list", "version: 1\n", "version: 1\nupdate_bots: [{id: 7, login: b}]\n", "either update_bot or update_bots"},
+		{"the same bot twice", `update_bot: {id: 4242, login: "update-bot[bot]"}`, "update_bots: [{id: 7, login: a}, {id: 7, login: b}]", "7 is listed twice"},
 		{"check without a name", "{name: test, app_id: 15368}", "{app_id: 15368}", "each check needs name and app_id"},
 		{"rule without a name", "name: slow", "name: ''", "unique name"},
 		{"rule without datasources", "    datasources: [docker]\n", "", "needs datasources"},
@@ -62,6 +66,48 @@ func TestParseRefuses(t *testing.T) {
 			_, err := policy.Parse([]byte(text))
 			if !errors.Is(err, policy.ErrInvalid) || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("error = %v, want one about %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestEachBotWorksAlone(t *testing.T) {
+	t.Parallel()
+
+	const second = 7
+	text := strings.Replace(policyText, `update_bot: {id: 4242, login: "update-bot[bot]"}`, `update_bots: [{id: 4242, login: "update-bot[bot]"}, {id: 7, login: "other-bot[bot]"}]`, 1)
+	if text == policyText {
+		t.Fatal("the policy names its bot differently")
+	}
+	rules := parse(t, text)
+	own := func(s *facts.Snapshot) {
+		s.Author = facts.Account{ID: second, Login: "other-bot[bot]"}
+		for i := range s.Pushes {
+			s.Pushes[i].Actor = s.Author
+		}
+		for i := range s.Commits {
+			s.Commits[i].Author = second
+		}
+	}
+	for name, test := range map[string]struct {
+		change func(*facts.Snapshot)
+		want   policy.Code
+	}{
+		"the first bot":                   {func(*facts.Snapshot) {}, ""},
+		"the second bot":                  {own, ""},
+		"a push by the other bot":         {func(s *facts.Snapshot) { s.Pushes[0].Actor.ID = second }, policy.ForeignPush},
+		"a commit by the other bot":       {func(s *facts.Snapshot) { s.Commits[0].Author = second }, policy.UnverifiedCommit},
+		"a person's pull request":         {func(s *facts.Snapshot) { s.Author.ID = strangerID }, policy.ForeignAuthor},
+		"a person's push to a bot's work": {func(s *facts.Snapshot) { own(s); s.Pushes[0].Actor.ID = strangerID }, policy.ForeignPush},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			snapshot := goodSnapshot()
+			test.change(&snapshot)
+			decision := rules.Evaluate(snapshot, goodVerdict(), now)
+			if test.want == "" && decision.Outcome != policy.Merge || test.want != "" && !slices.Contains(codes(decision), test.want) {
+				t.Errorf("decision = %+v, want %q", decision, test.want)
 			}
 		})
 	}

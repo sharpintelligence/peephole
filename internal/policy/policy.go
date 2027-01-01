@@ -32,7 +32,8 @@ var ErrInvalid = errors.New("invalid policy")
 // Policy is a parsed policy file.
 type Policy struct {
 	Version        int                        `yaml:"version"`
-	UpdateBot      Bot                        `yaml:"update_bot"`
+	UpdateBot      *Bot                       `yaml:"update_bot"`
+	UpdateBots     []Bot                      `yaml:"update_bots"`
 	RequiredChecks map[string][]RequiredCheck `yaml:"required_checks"`
 	Ignored        []IgnoredStatus            `yaml:"ignored_statuses"`
 	NeverPaths     []string                   `yaml:"never_approve_paths"`
@@ -52,7 +53,7 @@ type Policy struct {
 	digest string
 }
 
-// Bot is the only account whose pull requests qualify. ID is compared; Login is for people.
+// Bot is an account whose pull requests qualify. ID is compared; Login is for people.
 type Bot struct {
 	ID    int64  `yaml:"id"`
 	Login string `yaml:"login"`
@@ -106,6 +107,35 @@ func (p *Policy) Digest() string {
 	return p.digest
 }
 
+// Bots lists the accounts whose pull requests qualify, each for its own only.
+func (p *Policy) Bots() []Bot {
+	if p.UpdateBot != nil {
+		return []Bot{*p.UpdateBot}
+	}
+	return p.UpdateBots
+}
+
+// IsBot reports whether the account with this ID is one of Bots.
+func (p *Policy) IsBot(id int64) bool {
+	return slices.ContainsFunc(p.Bots(), func(bot Bot) bool { return bot.ID == id })
+}
+
+func (p *Policy) botProblems(found *problemList) {
+	if (p.UpdateBot == nil) == (len(p.UpdateBots) == 0) {
+		found.add("the policy needs either update_bot or update_bots")
+	}
+	seen := map[int64]bool{}
+	for _, bot := range p.Bots() {
+		if bot.ID <= 0 || bot.Login == "" {
+			found.add("an update bot needs id and login")
+		}
+		if seen[bot.ID] {
+			found.add("update_bots: %d is listed twice", bot.ID)
+		}
+		seen[bot.ID] = true
+	}
+}
+
 type problemList []string
 
 func (l *problemList) add(format string, values ...any) {
@@ -125,9 +155,7 @@ func (p *Policy) problems() []string {
 	if p.Version != supportedVersion {
 		found.add("version must be %d", supportedVersion)
 	}
-	if p.UpdateBot.ID <= 0 || p.UpdateBot.Login == "" {
-		found.add("update_bot needs id and login")
-	}
+	p.botProblems(&found)
 	seen := map[string]bool{}
 	for repository, checks := range p.RequiredChecks {
 		if seen[strings.ToLower(repository)] {

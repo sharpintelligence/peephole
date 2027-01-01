@@ -47,7 +47,6 @@ type Store interface {
 	BuiltInRunner(ctx context.Context, name string) (int64, error)
 	Offers(ctx context.Context, limits store.ClaimLimits) ([]review.Offer, error)
 	NextBundle(ctx context.Context, reviewID int64, lifetime time.Duration) (review.Bundle, error)
-	CountAttempt(ctx context.Context, reviewID int64) error
 	Claim(ctx context.Context, runner, reviewID int64, limits store.ClaimLimits) (review.Assignment, error)
 	SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live store.LiveHead, lifetime time.Duration) (store.Recorded, error)
 }
@@ -214,7 +213,7 @@ func (d *Desk) advance(ctx context.Context, current *round, offer review.Offer) 
 	report, err := bundle.Conclude(d.Agent+" in agent jobs", outcomes)
 	if err != nil {
 		d.results.Increment(fault)
-		return true, errors.Join(err, d.Store.CountAttempt(ctx, offer.ID))
+		return true, errors.Join(err, d.countAttempt(ctx, current.runner, offer.ID))
 	}
 	return true, d.record(ctx, current.runner, offer, briefs, report)
 }
@@ -255,6 +254,15 @@ func (d *Desk) ask(ctx context.Context, current *round, offer review.Offer, brie
 	}
 	outcome.Fault = "no answer counted, the last because " + refused.Problem
 	return outcome, true, nil
+}
+
+// countAttempt leaves a claim that has expired, so that the attempt counts like
+// that of a runner that went silent, and people are told after some of them.
+func (d *Desk) countAttempt(ctx context.Context, runner, reviewID int64) error {
+	limits := d.limits()
+	limits.Lifetime = 0
+	_, err := d.Store.Claim(ctx, runner, reviewID, limits)
+	return err
 }
 
 func lastAttempt(offer review.Offer) string {

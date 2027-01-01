@@ -189,6 +189,9 @@ func TestAFailedJobIsNoVerdictAndRests(t *testing.T) {
 	if b.verdict() != nil || len(b.jobs.requests) != 4 {
 		t.Fatalf("%d jobs, verdict %+v", len(b.jobs.requests), b.verdict())
 	}
+	if silent, err := b.database.Unanswered(t.Context(), storetest.Snapshot(7).Subject, time.Now()); err != nil || silent.Claims != 1 {
+		t.Errorf("unanswered = %+v, %v", silent, err)
+	}
 	b.now = b.now.Add(16 * time.Minute)
 	b.once()
 	if len(b.jobs.requests) != 8 {

@@ -20,7 +20,6 @@ const (
 	maxListedReviews   = 100
 
 	activeClaim    = `c.used_at IS NULL AND c.voided_at IS NULL AND c.expires_at > clock_timestamp()`
-	nextAttempt    = `CASE WHEN last_claimed_at <= clock_timestamp() - $2::interval THEN 1 ELSE attempts + 1 END`
 	currentSubject = `r.head_sha = $3 AND r.base_branch = $4`
 
 	// maxSubmissions limits how often one claim may try to deliver its verdict.
@@ -354,16 +353,6 @@ func (s *Store) NextBundle(ctx context.Context, reviewID int64, lifetime time.Du
 		return review.Bundle{}, fmt.Errorf("read review: %w", err)
 	}
 	return next.bundle, nil
-}
-
-// CountAttempt counts an attempt at an offered review that came to nothing
-// before it was claimed.
-func (s *Store) CountAttempt(ctx context.Context, reviewID int64) error {
-	_, err := s.writeOnce(ctx, `UPDATE reviews SET last_claimed_at = clock_timestamp(), attempts = `+nextAttempt+` WHERE id = $1 AND state = 'pending'`, reviewID, attemptsRenewAfter)
-	if err != nil {
-		return fmt.Errorf("count attempt: %w", err)
-	}
-	return nil
 }
 
 func checkRunnerCanClaim(ctx context.Context, transaction pgx.Tx, runner int64, limits ClaimLimits) error {

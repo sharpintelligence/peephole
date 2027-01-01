@@ -1,7 +1,7 @@
 # 0001: Two independent keys approve a merge
 
 - Status: Accepted
-- Date: 2026-12-20
+- Date: 2026-12-31
 
 ## Context
 
@@ -29,8 +29,8 @@ Code checks are: the soak period has passed, no known advisory or bad-release si
 4. **Only the configured update bot's work qualifies.** The pull request and every commit on its branch must come from it, established by what the forge verifies. The author field of a commit can be written by anyone and proves nothing.
 5. **What the checks cannot judge yet goes to a person.** Today that includes most changes to CI workflows, encrypted secrets and most package lock files. No kind of change is excluded for good: a kind becomes approvable once a check exists that would catch its known failures. What is approvable is compiled in as a list of what is known to be safe, so an unknown kind is never approved by default.
    peephole and the merger are held to the same rules as everything else. The released version that is running judges its own update, with its own rules and configuration, never those of the candidate. The merger then deploys it behind health checks and rolls it back if they fail.
-6. **Reviewers plug in through a runner interface.** A runner lists pending reviews, claims one and submits a verdict. Its credential allows nothing else. Each claim issues a one-time token, bound to one review and one head SHA, with an expiry. Pull request comments are never read as verdicts. Text a reviewer writes is escaped and limited in length before it reaches a comment or a commit message.
-7. **The agent that reads untrusted text holds nothing worth stealing.** It may hold its one-time token. It never holds a runner credential, a GitHub credential that can merge, or the merger's token.
+6. **Reviewers plug in through a runner interface.** A runner lists pending reviews, claims one and submits a verdict. Its credential allows nothing else. Each claim issues a one-time token, bound to one review and one head SHA, with an expiry. peephole can also be its own runner and hand the questions to agents that a job service runs. It then takes nothing but answers from them: code checks each answer, builds the verdict from them and delivers it under the same rules. Pull request comments are never read as verdicts. Text a reviewer writes is escaped and limited in length before it reaches a comment or a commit message.
+7. **The agent that reads untrusted text holds nothing worth stealing.** It may hold its one-time token, and in a job of peephole it holds none. It never holds a runner credential, a GitHub credential that can merge, or the merger's token.
 8. **Every decision is recorded before it is acted on,** in an append-only log: head SHA, facts and their sources, verdict, policy version and model. The merge commit names the approver, the policy version and the evidence.
 9. **Approval starts switched off.** In shadow mode peephole reports what it would do. Merging can be stopped from either side: peephole's switch stops its requests, and the merger's allowlist refuses them, even from a stolen peephole token.
 
@@ -150,7 +150,7 @@ Code checks are: the soak period has passed, no known advisory or bad-release si
 
 - Holding an update is always possible and cheap; approving one needs every input present.
 - peephole is useful without a merger: shadow mode and reports need only read access and comments.
-- Any agent can be a reviewer, because the runner interface carries no assumption about the model or where it runs.
+- Any agent can be a reviewer, because neither the runner interface nor a job carries an assumption about the model or where it runs. The cost of a job service is one more service that can answer falsely, and whose answers still need the code checks.
 - Good updates wait when a registry has no release date, a check is missing or a reviewer is offline. That delay is accepted.
 - A release that is malicious and undetected for the whole soak period can still be approved. Soak and rollback limit the damage; they do not remove it.
 - peephole is deployed and updated through its own gate, so a weakness in its judgement shows on itself first. A bad release that approves its own successor is limited by the merger's checks and rollback.

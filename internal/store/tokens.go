@@ -78,6 +78,25 @@ func (s *Store) CreateRunnerToken(ctx context.Context, name string) (Token, stri
 	return token, secret, nil
 }
 
+// BuiltInRunner returns the number of the runner that peephole itself is, and
+// adds it if there is none. Nobody knows a secret for it, and CreateRunnerToken
+// refuses its name, which has a space. Revoking it works as for any other
+// runner: its approvals stop counting, and it gets a new number.
+func (s *Store) BuiltInRunner(ctx context.Context, name string) (int64, error) {
+	_, digest := newSecret(runnerTokenPrefix)
+	var id int64
+	err := s.write(ctx, func(transaction pgx.Tx) error {
+		if _, err := transaction.Exec(ctx, `INSERT INTO api_tokens (kind, name, digest) VALUES ('runner', $1, $2) ON CONFLICT (name) WHERE revoked_at IS NULL DO NOTHING`, name, digest); err != nil {
+			return err
+		}
+		return transaction.QueryRow(ctx, `SELECT id FROM api_tokens WHERE name = $1 AND revoked_at IS NULL`, name).Scan(&id)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("find built-in runner: %w", err)
+	}
+	return id, nil
+}
+
 // Tokens lists every token, revoked ones included.
 func (s *Store) Tokens(ctx context.Context) ([]Token, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, kind, name, created_at, revoked_at FROM api_tokens ORDER BY id`)

@@ -17,6 +17,40 @@ peephole run-reviewer --url http://peephole:8081 --token-file runner-token -- ./
 
 `token create` prints the token once. peephole keeps only its SHA-256. `token list` shows names and dates. `token revoke --config config.yaml <id>` ends a token at once: the runner is refused, the reviews it holds are offered to others without counting its attempts, and its approvals stop counting, so those updates are reviewed again. Its holds stay.
 
+## Reviews by a job service
+
+With `reviews.jobs`, peephole needs no runner. It hands each question of a review to an agent that a job service runs in a sandbox, checks the answers and builds the verdict itself:
+
+```yaml
+reviews:
+  enabled: true
+  jobs:
+    url: http://agent-jobs.agent-jobs.svc.cluster.local:8080
+    token_file: /var/run/secrets/agent-jobs/token
+```
+
+An agent gets the text of one question and can reach nothing but its model. It answers in the form [the question asks for](#verdict). What counts is decided by code:
+
+- An answer that lets the update pass needs claims that name something from the text, each with sources that were shown. Otherwise the question is asked once more, with the reason. If the second answer contradicts the first, neither counts.
+- An answer that speaks against the update counts however it is worded, and holds it.
+- "unknown" holds the update as well.
+- A job that fails, runs out of time or gives no answer that counts is no verdict, because a hold is final for its commit. Unless another question speaks against the update, peephole tries again after 15 minutes, then after 30, up to `reviews.max_attempts`, and then after a day.
+
+Waiting for a free place in the service is not a failure. At most `reviews.claims_per_runner` reviews are worked on at once. Jobs are cancelled when the pull request moves or closes. A question of more than about 99 KB is not handed out and waits for a runner; the log says so.
+
+The verdicts stand under the runner `agent jobs` in `token list`. Revoking it ends its approvals, as for every runner, and the updates are reviewed again. Other runners can work beside it.
+
+The service has this interface. `Authorization: Bearer <token>` comes with every request.
+
+| Request | Meaning |
+| --- | --- |
+| `POST /v1/jobs` | Queue a job with `key`, `title`, `access` (`model-only`), `agent`, `task`, `time_limit_seconds` and `result_schema`, a JSON Schema. The same `key` never starts a second job. `429` means that the queue is full. |
+| `GET /v1/jobs` | `{"jobs": [...]}`, each with `id`, `key`, `state` and `error` |
+| `GET /v1/jobs/<id>` | One job, with its `result` |
+| `POST /v1/jobs/<id>/cancel` | End a job |
+
+A job has ended when its `state` is `succeeded`, `failed` or `cancelled`. Ended jobs have to stay listed until their review is done.
+
 ## `run-reviewer`
 
 It claims one review at a time, runs the command, and submits the file the command wrote.

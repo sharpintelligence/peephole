@@ -12,9 +12,11 @@ import (
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/forgejo"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/jobs"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/reviewjobs"
 	"github.com/sharpintelligence/peephole/internal/runnerapi"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
@@ -31,6 +33,14 @@ func runnerAPI(settings config.Reviews, database *store.Store, gitHub *github.Cl
 			Lifetime: time.Duration(*settings.ClaimLifetime), MaxAttempts: *settings.MaxAttempts, PerRunner: *settings.ClaimsPerRunner,
 		},
 		VerdictLifetime: time.Duration(*settings.VerdictLifetime),
+	})
+}
+
+func reviewJobs(settings config.Reviews, database *store.Store, gitHub *github.Client, owner string, registry *metrics.Registry, logger *slog.Logger) *reviewjobs.Desk {
+	return reviewjobs.New(reviewjobs.Options{
+		Store: database, Jobs: jobs.NewClient(settings.Jobs.URL, settings.Jobs.TokenFile), GitHub: gitHub, Agent: settings.Jobs.Agent,
+		TimeLimit: time.Duration(*settings.Jobs.TimeLimit), Reviews: *settings.ClaimsPerRunner, MaxAttempts: *settings.MaxAttempts,
+		VerdictLifetime: time.Duration(*settings.VerdictLifetime), Owner: owner, Logger: logger, Metrics: registry, Now: time.Now,
 	})
 }
 

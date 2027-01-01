@@ -1,9 +1,13 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/privatehttp"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
 )
 
@@ -19,6 +23,10 @@ const (
 	maximumMaxAttempts     = 20
 	defaultClaimsPerRunner = 4
 	maximumClaimsPerRunner = 100
+	defaultJobAgent        = "pi"
+	defaultJobTimeLimit    = 20 * time.Minute
+	minimumJobTimeLimit    = time.Minute
+	maximumJobTimeLimit    = 2 * time.Hour
 )
 
 // Reviews controls the interface through which runners review updates. It has
@@ -30,6 +38,16 @@ type Reviews struct {
 	VerdictLifetime *strictyaml.Duration `yaml:"verdict_lifetime"`
 	MaxAttempts     *int                 `yaml:"max_attempts"`
 	ClaimsPerRunner *int                 `yaml:"claims_per_runner"`
+	Jobs            *ReviewJobs          `yaml:"jobs"`
+}
+
+// ReviewJobs names a job service whose agents answer the questions of each
+// review, so that no runner is needed.
+type ReviewJobs struct {
+	URL       string               `yaml:"url"`
+	TokenFile string               `yaml:"token_file"`
+	Agent     string               `yaml:"agent"`
+	TimeLimit *strictyaml.Duration `yaml:"time_limit"`
 }
 
 func (r *Reviews) applyDefaults() {
@@ -40,6 +58,10 @@ func (r *Reviews) applyDefaults() {
 	fillIn(&r.VerdictLifetime, strictyaml.Duration(defaultVerdictLifetime))
 	fillIn(&r.MaxAttempts, defaultMaxAttempts)
 	fillIn(&r.ClaimsPerRunner, defaultClaimsPerRunner)
+	if r.Jobs != nil {
+		r.Jobs.Agent = cmp.Or(r.Jobs.Agent, defaultJobAgent)
+		fillIn(&r.Jobs.TimeLimit, strictyaml.Duration(defaultJobTimeLimit))
+	}
 }
 
 func fillIn[Value any](field **Value, value Value) {
@@ -64,5 +86,18 @@ func (r *Reviews) problems() []string {
 	between("verdict_lifetime", time.Duration(*r.VerdictLifetime), minimumVerdictLifetime, maximumVerdictLifetime)
 	upTo("max_attempts", *r.MaxAttempts, maximumMaxAttempts)
 	upTo("claims_per_runner", *r.ClaimsPerRunner, maximumClaimsPerRunner)
+	if r.Jobs == nil {
+		return found
+	}
+	between("jobs.time_limit", time.Duration(*r.Jobs.TimeLimit), minimumJobTimeLimit, maximumJobTimeLimit)
+	if !r.Enabled {
+		found = append(found, "reviews.jobs needs reviews.enabled")
+	}
+	if r.Jobs.TokenFile == "" {
+		found = append(found, "reviews.jobs needs token_file")
+	}
+	if parsed, err := url.Parse(r.Jobs.URL); !validURL(r.Jobs.URL) || strings.ContainsAny(r.Jobs.URL, "?#") || err == nil && parsed.Scheme == "http" && !privatehttp.ClusterService(parsed.Hostname()) {
+		found = append(found, "reviews.jobs.url must be an https URL, or http to a cluster Service (<service>.<namespace>.svc.cluster.local), without a query")
+	}
 	return found
 }

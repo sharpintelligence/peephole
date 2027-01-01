@@ -248,6 +248,8 @@ type Offer struct {
 	Subject   facts.Subject `json:"subject"`
 	CreatedAt time.Time     `json:"created_at"`
 	Attempts  int           `json:"attempts"`
+
+	LastAttempt time.Time `json:"-"`
 }
 
 // Assignment is a review handed to one runner until ExpiresAt. VerdictToken allows

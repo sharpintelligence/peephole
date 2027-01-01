@@ -19,7 +19,7 @@ import (
 
 const (
 	wordingVersion = 16
-	wordingDigest  = "2a90930561dfc3ff96ff5de51e0c679e140ef5fdf3f2f02740ee6e998cd1409f"
+	wordingDigest  = "2ba75a42aea2bca499fca14b3b3a01c7942ce5b84e1343575ecc39cd0951484c"
 )
 
 // tooLong does not fit a prompt.

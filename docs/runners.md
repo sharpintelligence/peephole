@@ -284,7 +284,7 @@ While you upgrade from a version without parts and a replica of it still runs, t
 
 An update that needs more than 4 parts for its release notes or 10 in all, or has a release that does not fit by itself, goes to a person.
 
-**What it costs:** each question is one prompt. A review in one part has at most 4. Every further part with release notes has at most 3, every part with paragraphs 1. A review of 10 parts has 13 prompts, or 19 if 4 parts have release notes. A prompt with paragraphs has up to 84 KiB of them.
+**What it costs:** each question is one prompt. A review in one part has at most 4, and one more about a change that code could not judge. Every further part with release notes has at most 3, or 4 then, and every part with paragraphs 1. A review of 10 parts has 13 prompts, or 19 if 4 parts have release notes, and 14 or 23 with that question. A prompt with paragraphs has up to 84 KiB of them.
 
 ### When something is missing
 

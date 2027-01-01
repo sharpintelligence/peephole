@@ -24,7 +24,7 @@ func unreadSnapshot() facts.Snapshot {
 
 func judgedVerdict(reply review.Reply) *review.Verdict {
 	verdict := goodVerdict()
-	verdict.Report = &review.Report{Answers: map[review.Question]review.Answer{review.UnreadChanges: {Reply: reply}}}
+	verdict.Report = &review.Report{Answers: map[review.Question]review.Answer{review.UnreadChanges: {Reply: reply, Claims: []review.Claim{{Text: "Only httpx moved.", Sources: []string{"uv.lock:11"}}}}}}
 	return verdict
 }
 
@@ -50,12 +50,13 @@ func TestAReviewerDecidesWhatCodeDoesNotRecognise(t *testing.T) {
 			s.Subject.HeadSHA = strings.Repeat("2", 40)
 			s.Pushes[0].After = s.Subject.HeadSHA
 		}, judgedVerdict(review.No), policy.Hold, true},
-		"proposed a week ago": {judgedText, func(s *facts.Snapshot) { s.Pushes[0].At = now.Add(-7 * day) }, judgedVerdict(review.No), policy.Hold, false},
-		"failed check":        {judgedText, func(s *facts.Snapshot) { s.Checks[0].State = facts.CheckFailed }, judgedVerdict(review.No), policy.Hold, false},
-		"secret":              {judgedText, func(s *facts.Snapshot) { s.SecretFiles = []string{"uv.lock"} }, judgedVerdict(review.No), policy.NeedsPerson, false},
-		"path for people":     {judgedText, func(s *facts.Snapshot) { s.Files = append(s.Files, "deploy/payments/a.yaml") }, judgedVerdict(review.No), policy.NeedsPerson, false},
-		"foreign push":        {judgedText, func(s *facts.Snapshot) { s.Pushes[0].Actor.ID = strangerID }, judgedVerdict(review.No), policy.NeedsPerson, false},
-		"no rule":             {judgedText, func(s *facts.Snapshot) { *s = goodSnapshot(); s.Updates[0].Kind = version.Major }, judgedVerdict(review.No), policy.Merge, false},
+		"proposed a week ago":            {judgedText, func(s *facts.Snapshot) { s.Pushes[0].At = now.Add(-7 * day) }, judgedVerdict(review.No), policy.Hold, false},
+		"failed check":                   {judgedText, func(s *facts.Snapshot) { s.Checks[0].State = facts.CheckFailed }, judgedVerdict(review.No), policy.Hold, false},
+		"secret":                         {judgedText, func(s *facts.Snapshot) { s.SecretFiles = []string{"uv.lock"} }, judgedVerdict(review.No), policy.NeedsPerson, false},
+		"path for people":                {judgedText, func(s *facts.Snapshot) { s.Files = append(s.Files, "deploy/payments/a.yaml") }, judgedVerdict(review.No), policy.NeedsPerson, false},
+		"renamed from a path for people": {judgedText, func(s *facts.Snapshot) { s.Files = []string{"deploy/other/a.yaml", "deploy/payments/a.yaml"} }, judgedVerdict(review.No), policy.NeedsPerson, false},
+		"foreign push":                   {judgedText, func(s *facts.Snapshot) { s.Pushes[0].Actor.ID = strangerID }, judgedVerdict(review.No), policy.NeedsPerson, false},
+		"no rule":                        {judgedText, func(s *facts.Snapshot) { *s = goodSnapshot(); s.Updates[0].Kind = version.Major }, judgedVerdict(review.No), policy.Merge, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -321,7 +321,8 @@ reviewers_judge_unread_changes:
 ```
 
 - The reviewer gets one more question, `unread_changes`: does anything speak against merging this pull request? It is shown every changed line, the reasons why code could not judge the change, and the text of the bot, which usually holds the release notes.
-- This settles the reasons `package-file`, `unexpected-change`, `no-update`, `workflow-change`, `not-allowed`, `unknown-kind` and `title-mismatch`. So a rule does not limit such a repository any more: list what must stay with a person under `never_approve_paths` or `never_approve_packages`. Every other reason holds as before, and an objection of the reviewer too.
+- This settles the reasons `package-file`, `unexpected-change`, `no-update`, `workflow-change`, `not-allowed`, `unknown-kind` and `title-mismatch`. So a rule does not limit such a repository any more: list what must stay with a person under `never_approve_paths`, which also covers the old path of a renamed file. `never_approve_packages` only knows the updates that code recognised, so it does not stop a package in a file that code cannot read. Every other reason holds as before, and an objection of the reviewer too.
+- Release notes that code did not find, and lines of the repository that were too many to show, do not send an update to a person here either, also one that a rule allows. The reviewer is told what is missing in every question, and decides with the text of the bot.
 - The soak is the longest of your rules. For what code could not read, it counts from the last push to the pull request.
 - **Code does not check where such a release comes from or whether it has known vulnerabilities.** List a repository only if its tests and the reviewer are enough for you.
 - `deploys_nothing: true` says that no running program comes from the repository. It works for all of it like [the same key of a rule](#the-policy-file).

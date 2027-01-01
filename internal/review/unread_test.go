@@ -66,6 +66,9 @@ func TestAnUnreadPartIsAskedAboutBesideTheUpdates(t *testing.T) {
 		if strings.Contains(prompt.Text, "Code has already checked") {
 			t.Errorf("%s says that code checked the change", prompt.Question)
 		}
+		if strings.Count(prompt.Text, "uv.lock: no check covers this change yet") != 1 {
+			t.Errorf("%s does not say once what code could not judge", prompt.Question)
+		}
 	}
 }
 

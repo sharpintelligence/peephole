@@ -963,3 +963,18 @@ func TestAChangeThatCannotBeReviewedIsRecordedForAPerson(t *testing.T) {
 		t.Errorf("comment = %s", text)
 	}
 }
+
+func TestARenamedFileKeepsItsOldPath(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.soaked(t)
+	f.gitHub.comparison.Files = []change.File{{Path: "notes/a.txt", Previous: "deploy/secret/a.txt", Status: "renamed", Patch: "@@ -1 +1 @@\n-a\n+b"}}
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var files string
+	if err := f.pool.QueryRow(t.Context(), `SELECT facts->>'files' FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&files); err != nil || files != `["notes/a.txt", "deploy/secret/a.txt"]` {
+		t.Errorf("files %s, %v", files, err)
+	}
+}

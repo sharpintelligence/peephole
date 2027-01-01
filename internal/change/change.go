@@ -8,7 +8,6 @@ package change
 
 import (
 	"bytes"
-	"fmt"
 	"path"
 	"regexp"
 	"slices"
@@ -38,6 +37,7 @@ type File struct {
 	Status   string
 	Patch    string
 	Regular  bool
+	Mode     string
 	Workflow bool
 	Tools    []ToolInput
 	Before   []byte
@@ -115,6 +115,18 @@ func HoldsSecret(file File) bool {
 	return slices.ContainsFunc([][]byte{[]byte(file.Patch), file.Before, file.After}, secretMarker.Match)
 }
 
+// whatHappened says what the diff of a file does not show.
+func whatHappened(file File) string {
+	text := file.Status
+	if file.Previous != "" && file.Previous != file.Path {
+		text += " from " + file.Previous
+	}
+	if file.Mode != "" {
+		text += ", " + file.Mode
+	}
+	return text
+}
+
 // Analyze reads every changed file. Files whose content is missing are reported in Incomplete.
 func Analyze(files []File) Result {
 	var result Result
@@ -125,7 +137,7 @@ func Analyze(files []File) Result {
 		read, readable := readerFor(file)
 		switch {
 		case !readable:
-			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: fmt.Sprintf("(file %s) peephole does not read changes like this", file.Status)})
+			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: "(file " + whatHappened(file) + ") peephole does not read changes like this"})
 			continue
 		case !file.Regular:
 			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: "(file mode) it is a link or submodule, or its mode changed"})

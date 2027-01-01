@@ -517,8 +517,9 @@ type promptData struct {
 	Contents   []string
 	Names      string
 
-	Unread  string
-	Changed string
+	Unread   string
+	Unjudged string
+	Changed  string
 
 	BuiltAndMore bool
 	Released     bool
@@ -595,13 +596,18 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	data.Rebuilt = describeNumbered(imageNoun, material.Rebuilt)
 	data.Unbuilt = describeNumbered(moduleNoun, material.Unbuilt)
 	data.Newer = describeNewer(snapshot)
-	if question == UnreadChanges {
-		var whole bool
-		if data.Unread, whole = fit(strings.Join(material.Unread, "\n")); !whole {
+	if len(material.Unread) > 0 {
+		text, whole := fit(strings.Join(material.Unread, "\n"))
+		if !whole {
 			data.Incomplete = append(data.Incomplete, "what code could not judge: "+sectionCut)
 		}
-		if data.Changed, whole = fitWithin(describeChanged(material), changedLimit); !whole {
-			miss(DiffSection, sectionCut)
+		if question == UnreadChanges {
+			data.Unjudged = text
+			if data.Changed, whole = fitWithin(describeChanged(material), changedLimit); !whole {
+				miss(DiffSection, sectionCut)
+			}
+		} else {
+			data.Unread = text
 		}
 	}
 	if question == BreakingChanges {

@@ -211,9 +211,11 @@ func (b Brief) Schema() ([]byte, error) {
 }
 
 // Read checks an answer as a whole. One that lets the update pass counts if at
-// least one of its claims names something from the material and has a source,
-// and if everything it cites was shown. How its other claims are worded does
-// not matter: the agent was asked for its judgment. One that does not let the
+// least one of its claims has a source that was shown, and names something from
+// the material or cites a line of a file. Sources that were not shown are
+// dropped, and so are claims that have no other: an agent that read the right
+// lines also writes "release notes" beside them. NotHere is stricter, because
+// its source is the whole proof. One that does not let the
 // update pass counts however it is worded, and loses only the claims and
 // sources that say nothing.
 func (b Brief) Read(data []byte) (Answer, *RefusedAnswer) {
@@ -241,7 +243,7 @@ func (b Brief) Read(data []byte) (Answer, *RefusedAnswer) {
 		shown := []string{}
 		for _, source := range claim.Sources {
 			found := b.find(source, answer.Reply == NotHere)
-			if len(found) == 0 && allows {
+			if len(found) == 0 && answer.Reply == NotHere {
 				return refuse("a claim has a source that is not shown")
 			}
 			shown = append(shown, found...)
@@ -254,8 +256,11 @@ func (b Brief) Read(data []byte) (Answer, *RefusedAnswer) {
 			continue
 		case allows && len(shown) == 0:
 			problem = "no claim counts, because one has no source"
+			if len(claim.Sources) > 0 {
+				problem = "no claim counts, because what one cites is not shown"
+			}
 			continue
-		case b.namesMaterial(claim.Text):
+		case b.namesMaterial(claim.Text) || slices.ContainsFunc(shown, fileLine.MatchString):
 			specific = true
 		default:
 			problem = "no claim names anything from the text it is about"

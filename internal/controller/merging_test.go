@@ -204,6 +204,27 @@ func TestAMigrationIsFlaggedUnlessItIsKnownToBeNone(t *testing.T) {
 	}
 }
 
+// TestNothingIsFlaggedIfNothingIsDeployed has no rendering, as for the version
+// of an action, and a merger that deploys nothing from the repository.
+func TestNothingIsFlaggedIfNothingIsDeployed(t *testing.T) {
+	t.Parallel()
+
+	for statement, flagged := range map[string]bool{"": true, ", deploys_nothing: true": false} {
+		m := newMerging(t)
+		parsed, err := policy.Parse([]byte(strings.Replace(policyText, "soak: 7d", "soak: 7d"+statement, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.options.Policy = parsed
+		m.options.Enrichers = m.options.Enrichers[:len(m.options.Enrichers)-1]
+		m.doorstep.Open(pullSeven, mergertest.Pull{Head: head, Base: mainCommit, NotMigratable: true})
+		m.mustPoll(t)
+		if asked := m.doorstep.Asked(); len(asked) != 1 || asked[0].Migration != flagged || (m.latest(t).outcome == policy.Merge) == flagged {
+			t.Errorf("%q: asked %+v, decision %+v", statement, asked, m.latest(t))
+		}
+	}
+}
+
 // TestRefusals polls three times at once and once more after an hour.
 func TestRefusals(t *testing.T) {
 	t.Parallel()

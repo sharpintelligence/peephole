@@ -389,6 +389,26 @@ func (rollback) Enrich(_ context.Context, snapshot *facts.Snapshot) error {
 	return nil
 }
 
+// TestTheVerdictRaisesTheRiskOfWhatThePolicySettled has no rendering, so the
+// report comes from the policy alone.
+func TestTheVerdictRaisesTheRiskOfWhatThePolicySettled(t *testing.T) {
+	t.Parallel()
+
+	for verdict, want := range map[review.Source]string{review.None{}: "reversible", verdicts{recommendation: review.Approve}: "unknown"} {
+		f := newFixture(t)
+		parsed, err := policy.Parse([]byte(strings.Replace(policyText, "soak: 7d", "soak: 7d, deploys_nothing: true", 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.gitHub.pulls, f.options.Policy, f.options.Verdicts = f.gitHub.pulls[:1], parsed, verdict
+		mustPoll(t, controller.New(f.options))
+		var result string
+		if err := f.pool.QueryRow(t.Context(), `SELECT facts->'rollback'->>'result' FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&result); err != nil || result != want {
+			t.Errorf("result = %q (%v), want %q", result, err, want)
+		}
+	}
+}
+
 func TestTheVerdictRaisesTheRiskOfARollback(t *testing.T) {
 	t.Parallel()
 

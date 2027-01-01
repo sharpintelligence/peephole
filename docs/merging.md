@@ -44,7 +44,7 @@ An approval alone is not enough. peephole examines the update a second time, wit
 
 no reviewer holds the commit, and the verdict behind the approval still counts: its review is not void and its runner's token is not revoked. All of this is checked in the transaction that writes the request down. Then it is sent.
 
-`migration` is sent as `true` unless peephole [knows that the update can be rolled back](rollback.md). It is never lowered to get a merge through.
+`migration` is sent as `true` unless peephole [knows that the update can be rolled back](rollback.md), or the policy says that it [deploys nothing](configuration.md). It is never lowered to get a merge through.
 
 ## What comes of it
 
@@ -52,7 +52,7 @@ no reviewer holds the commit, and the verdict behind the approval still counts: 
 | --- | --- |
 | merged | Done. The comment names the merge commit and says whether doorstep or somebody else made it. |
 | `base_moved` | Hold. The next poll searches the repository again at the new commit of the base branch, and asks again from that new approval. If it finds the same commit as before, it waits an hour like the others. |
-| `head_moved`, `pull_request_draft`, `pull_request_closed`, `checks_pending`, `checks_failed`, `not_mergeable`, `migration_not_tracked` | Hold, for at least an hour. Then a new approval can ask again. For `migration_not_tracked`, give the app a `migrations` block in doorstep or merge yourself. |
+| `head_moved`, `pull_request_draft`, `pull_request_closed`, `checks_pending`, `checks_failed`, `not_mergeable`, `migration_not_tracked` | Hold, for at least an hour. Then a new approval can ask again. For `migration_not_tracked`, give the app a `migrations` block in doorstep, say `deploys_nothing` in the rule if that is so, or merge yourself. |
 | `unauthorized`, `forbidden`, `not_found` | The same. It is about peephole's own access: check the token, the list of approvers and the list of apps. |
 | any other refusal, also one that peephole does not know | A person. peephole does not ask again for this commit on this base branch, also if the branch moves away and back or another pull request brings the same commit. |
 | `merged_into_wrong_base`, `merged_onto_moved_base` | **It was merged, but not where it was approved.** A person, at once. The log has an error. |

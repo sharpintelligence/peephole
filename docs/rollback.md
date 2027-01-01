@@ -8,7 +8,7 @@ peephole renders each Helm chart and kustomization that an update changes, once 
 | `not-reversible` | At least one change is known to stay after a rollback |
 | `unknown` | Something else changed, or could not be rendered or compared. **Treat it as not reversible.** |
 
-The result does not hold an update. It says whether going back is safe, so that whoever merges can take a backup first and switch off automatic rollback. Reasons are only ever added: a label on the pull request and the verdict of a reviewer can raise the risk, and nothing can lower it. A verdict that finds nothing does not turn `unknown` into `reversible`.
+The result does not hold an update. It says whether going back is safe, so that whoever merges can take a backup first and switch off automatic rollback. An update for which a rule of the policy says [`deploys_nothing`](configuration.md) needs no rendering: the lack of one and its version number give no reason then. Apart from that, reasons are only ever added: a label on the pull request and the verdict of a reviewer can raise the risk, and nothing can lower it. A verdict that finds nothing does not turn `unknown` into `reversible`.
 
 ## What counts as reversible
 
@@ -126,7 +126,7 @@ rendering:
 | `namespace` | release name | Namespace it is installed into |
 | `skip_crds` | `false` | Leave out the chart's `crds/` directory. Set it if your installation does. |
 
-Without `rendering`, the report is missing, which also counts as not reversible.
+Without `rendering`, the report is missing, which also counts as not reversible, unless the policy says [`deploys_nothing`](configuration.md).
 
 ### Supported layouts
 

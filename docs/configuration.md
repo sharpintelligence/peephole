@@ -352,7 +352,7 @@ peephole looks for a release for every tag with a plain version in the range. Pr
 - a version in between has a tag and no release, or exists only with a suffix that is not a pre-release,
 - an image tag does not fit the pattern, such as `latest` or a nightly build,
 - there are more than 12 releases in between, or notes are empty,
-- the notes are too long: more than 32 KiB for one release, 128 KiB for all, or [4 parts](runners.md#long-release-notes).
+- the notes are too long: more than 44 KiB for one release, 128 KiB for all, or [4 parts](runners.md#long-release-notes).
 
 A new digest under the same tag is a rebuild and has no release notes. For that, git tags are enough: the source needs a tag for exactly this version, and none for a longer one or with a suffix other than a pre-release. So a repository that publishes no GitHub releases, such as `golang/go` or `postgres/postgres`, can still be a source for rebuilds. Such entries go in the same list:
 
@@ -392,7 +392,7 @@ The update goes to a person, without a review, when
 - no new line has text of its own. A line counts only if it has a letter, names none of these versions and was not in the older file. So a release that only puts the heading of the version above entries from before needs a person, and so does one whose whole entry is a single line that names the version,
 - the new lines do not name every version the update brings: the new one, and each one in between that has a plain tag. `1.2.3` is named by `v1.2.3` or `[1.2.3]`, not by `1.2.30`, `1.2.3-rc1` or the start of a range such as `1.2.3...1.2.4`,
 - the file is the same at both tags, is missing at one of them, or is not a text file in UTF-8,
-- the file has more than 512 KiB, or the new lines more than 32 KiB,
+- the file has more than 512 KiB, or the new lines more than 44 KiB,
 - the old or the new version has no tag of its own, or has two, with and without a `v`, that point to different things,
 - an image tag such as `1.3` can mean a `1.3.1` that has a tag,
 - or for the reasons that apply to every source: a version that exists only with a suffix, a repository that is private.

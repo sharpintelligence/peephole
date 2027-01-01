@@ -387,6 +387,18 @@ func TestMappedImageHasEveryReleaseInBetween(t *testing.T) {
 	}
 }
 
+func TestTwoLongReleasesAreReviewedOneByOne(t *testing.T) {
+	t.Parallel()
+
+	line := "- Fix a rule ([#31156](https://github.com/acme/web/pull/31156))\n"
+	five, six := strings.Repeat(line, 620), strings.Repeat(line, 560)
+	gitHub := &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": five, "acme/web@v1.2.6": six}}
+	found := collect(t, gitHub, image("quay.io/acme/web", "1.2.4", "1.2.6"))
+	if found.obstacles != "" || len(found.ReleaseNotes) != 2 || found.ReleaseNotes[0].Text != six || found.ReleaseNotes[1].Text != five {
+		t.Errorf("obstacles %q with %d notes", found.obstacles, len(found.ReleaseNotes))
+	}
+}
+
 func TestReleaseNotesThatCannotBeComplete(t *testing.T) {
 	t.Parallel()
 
@@ -409,7 +421,7 @@ func TestReleaseNotesThatCannotBeComplete(t *testing.T) {
 		"release missing":     {web("1.2.3", "1.2.5"), &fakeGitHub{releases: good, extra: []string{"acme/web@v1.2.4"}}, "has a tag and no release (quay.io/acme/web 1.2.4)"},
 		"list is cut":         {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, failures: map[string]error{"tags": github.ErrIncomplete}}, "too many tags"},
 		"too many releases":   {web("1.2.1", "1.2.19"), &fakeGitHub{releases: many}, "too many releases"},
-		"notes are cut":       {web("1.2.4", "1.2.5"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": strings.Repeat("x", 40<<10)}}, "the notes of a release are cut"},
+		"notes are cut":       {web("1.2.4", "1.2.5"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": strings.Repeat("x", 45<<10)}}, "the notes of a release are cut"},
 		"notes are empty":     {web("1.2.4", "1.2.5"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": " "}}, "a release has no notes"},
 		"tag of another form": {image("nginx", "1.29.1-alpine", "1.29.2"), &fakeGitHub{}, "cannot be read from an image tag"},
 		"old version unknown": {web("", "1.2.5"), &fakeGitHub{releases: good}, "cannot be read from an image tag"},

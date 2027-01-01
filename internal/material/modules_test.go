@@ -341,7 +341,7 @@ func TestNotesOfAModuleThatCannotBeComplete(t *testing.T) {
 		"releases of the root only":     {lib("github.com/acme/lib/sub", "v1.2.3", "v1.2.5"), &fakeGitHub{releases: good}, "no release for the new version", true},
 		"releases of another directory": {lib("github.com/acme/lib/sub", "v1.2.3", "v1.2.5"), &fakeGitHub{releases: released("othersub/v1.2.5", "other/sub/v1.2.5")}, "no release for the new version", true},
 		"empty notes":                   {root("v1.2.4", "v1.2.5"), &fakeGitHub{releases: map[string]string{"acme/lib@v1.2.5": " "}}, "a release has no notes", true},
-		"long notes":                    {root("v1.2.4", "v1.2.5"), &fakeGitHub{releases: map[string]string{"acme/lib@v1.2.5": strings.Repeat("x", 40<<10)}}, "the notes of a release are cut", true},
+		"long notes":                    {root("v1.2.4", "v1.2.5"), &fakeGitHub{releases: map[string]string{"acme/lib@v1.2.5": strings.Repeat("x", 45<<10)}}, "the notes of a release are cut", true},
 		"too many releases":             {root("v1.2.1", "v1.2.19"), &fakeGitHub{releases: many}, "too many releases", true},
 	} {
 		t.Run(name, func(t *testing.T) {

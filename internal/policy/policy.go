@@ -85,6 +85,10 @@ type Rule struct {
 	Paths        []string             `yaml:"paths"`
 	Kinds        []version.Kind       `yaml:"kinds"`
 	Soak         *strictyaml.Duration `yaml:"soak"`
+
+	// DeploysNothing says that no running program comes from the files the rule
+	// covers, so that there is nothing to roll back.
+	DeploysNothing bool `yaml:"deploys_nothing"`
 }
 
 // Parse reads a policy file and refuses anything missing, unknown or unsafe.

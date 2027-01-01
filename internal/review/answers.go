@@ -374,7 +374,7 @@ func (b Bundle) Conclude(model string, outcomes map[Question]Outcome) (Report, e
 	}
 	note := func(format string, values ...any) {
 		if len(report.Unchecked) < maxUnchecked/2 {
-			report.Unchecked = append(report.Unchecked, safetext.Line(fmt.Sprintf(format, values...), maxClaimLength))
+			report.Unchecked = append(report.Unchecked, safetext.Line(fmt.Sprintf(format, values...), maxNoteLength))
 		}
 	}
 	var against, open, faults []string

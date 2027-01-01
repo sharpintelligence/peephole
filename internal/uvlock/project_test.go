@@ -63,7 +63,7 @@ func TestOtherChangesOfAProjectNeedAPerson(t *testing.T) {
 		"another name of the app":     {project: replaced("acme-example-app", "acme-example-apt"), problem: differ},
 		"a new line":                  {project: replaced("dependencies = [\n", "dependencies = [\n    \"acme-example-new>=1.0.0\",\n"), problem: "pyproject.toml has 19 lines and had 18"},
 		"line ends of another system": {project: replaced(",\n", ",\r\n"), problem: differ},
-		"a tool for the build":        {project: replaced("build>=1.0.0", "build>=1.1.0"), problem: "do not change the same requirements: 3 in the one and 2 in the other"},
+		"a tool for the build":        {project: replaced("build>=1.0.0", "build>=1.1.0"), problem: "pyproject.toml, line 3: a requirement may differ only in [project]"},
 		"only the project":            {metadata: func(text string) string { return text }, problem: "do not change the same requirements: 2 in the one and 0 in the other"},
 		"only the lock file":          {project: func(text string) string { return text }, problem: "new file, line"},
 		"another version in the lock": {metadata: replaced(">=3.4.1", ">=3.4.2"), problem: "do not change the same requirements"},
@@ -122,6 +122,34 @@ func TestRequirementsOutsideTheProjectStayTheSame(t *testing.T) {
 				t.Errorf("result = %+v", result)
 			}
 		})
+	}
+}
+
+// TestARaiseThatOnlyTheLockFilePutsInTheProject has as many raises in both
+// files, but the one of pyproject.toml is for a build or a tool, which does not
+// install from uv.lock.
+func TestARaiseThatOnlyTheLockFilePutsInTheProject(t *testing.T) {
+	t.Parallel()
+
+	const requirement, metadata = "    \"acme-example-glob>=3.4.0\",\n]\n", "\n[package.metadata]\nrequires-dist = [{ name = \"acme-example-glob\", specifier = \">=3.4.0\" }]\n"
+	raised := func(text string) string { return strings.Replace(text, ">=3.4.0", ">=3.4.1", 1) }
+	for table, refused := range map[string]bool{
+		"[project]\ndependencies = [\n":                        false,
+		"[project.optional-dependencies]\nfast = [\n":          false,
+		"[dependency-groups]\ndev = [\n":                       false,
+		"[build-system]\nrequires = [\n":                       true,
+		"[build-system] # [project]\nrequires = [\n":           true,
+		"[tool.uv]\noverride-dependencies = [\n":               true,
+		"[[tool.uv.dependency-metadata]]\nrequires-dist = [\n": true,
+		"[project]\nname = \"app\"\n\n[tool.acme]\nlist = [\n": true,
+		"build-system.requires = [\n":                          true,
+	} {
+		before := table + requirement
+		result := uvlock.CompareWithProject([]byte(projectLock("3.4.0", metadata)), []byte(projectLock("3.4.1", raised(metadata))),
+			uvlock.Project{Before: []byte(before), After: []byte(raised(before))})
+		if (len(result.Problems) > 0) != refused || (len(result.Moved) == 0) != refused {
+			t.Errorf("%q: result = %+v, want refused %t", table, result, refused)
+		}
 	}
 }
 

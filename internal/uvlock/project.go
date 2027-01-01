@@ -13,6 +13,7 @@ import (
 const (
 	projectFile    = "pyproject.toml"
 	projectRule    = "only the lowest or the exact version of a package in a list of requirements may differ"
+	tableRule      = "a requirement may differ only in [project], [project.optional-dependencies] or [dependency-groups]"
 	lockRule       = "pyproject.toml and uv.lock do not change the same requirements"
 	maxProjectSize = 1 << 20
 )
@@ -23,8 +24,13 @@ var (
 	projectLine   = regexp.MustCompile(`^(\s*")([A-Za-z0-9][A-Za-z0-9._-]*)((?:\[[A-Za-z0-9._, -]*\])?)` + bound + `((?:\s*;[^"\\]*)?",?)$`)
 	metadataLine  = regexp.MustCompile(`^(    \{ |[a-z0-9-]+ = \[\{ )name = "([a-z0-9-]+)"(, (?:[^"]|"[^"]*")*?)specifier = "` + bound + `"( \},| \}\])$`)
 	projectSource = regexp.MustCompile(`^source = \{ (?:virtual|editable) = "\." \}$`)
+	tableStart    = regexp.MustCompile(`^\s*\[`)
 	nameSpellings = regexp.MustCompile(`[-_.]+`)
 )
+
+// lockedTables are the tables of pyproject.toml whose requirements uv.lock
+// repeats and installs. What a build or a tool requires is not among them.
+var lockedTables = []string{"[project]", "[project.optional-dependencies]", "[dependency-groups]"}
 
 // Project is the two versions of the pyproject.toml beside a lock file.
 type Project struct {
@@ -60,7 +66,8 @@ func raiseIn(pattern *regexp.Regexp, before, after string) (raise, bool) {
 
 // raises lists the requirements that a change of pyproject.toml raises. Lines
 // are compared one by one, and it is no TOML reader: a line that differs in
-// anything but one version is a problem.
+// anything but one version is a problem, and so is one below any other line
+// that starts like a table than those of lockedTables.
 func (p Project) raises() ([]raise, error) {
 	if len(p.Before) > maxProjectSize || len(p.After) > maxProjectSize {
 		return nil, fmt.Errorf("%s is larger than %d bytes", projectFile, maxProjectSize)
@@ -70,13 +77,20 @@ func (p Project) raises() ([]raise, error) {
 		return nil, fmt.Errorf("%s has %d lines and had %d: %s", projectFile, len(is), len(was), projectRule)
 	}
 	var found []raise
+	locked := false
 	for index := range was {
 		if was[index] == is[index] {
+			if tableStart.MatchString(is[index]) {
+				locked = slices.Contains(lockedTables, strings.TrimSpace(is[index]))
+			}
 			continue
 		}
 		raised, same := raiseIn(projectLine, was[index], is[index])
 		if !same {
 			return nil, fmt.Errorf("%s, line %d: %s, and this line was %q", projectFile, index+1, projectRule, was[index])
+		}
+		if !locked {
+			return nil, fmt.Errorf("%s, line %d: %s", projectFile, index+1, tableRule)
 		}
 		found = append(found, raised)
 	}

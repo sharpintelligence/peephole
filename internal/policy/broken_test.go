@@ -28,12 +28,15 @@ func TestWhatACodingAgentIsAskedToRepair(t *testing.T) {
 		"an objection":            {policy.Decision{Reasons: []policy.Reason{holds}, Verdict: objects}, facts.Snapshot{}, []string{"a reviewer objects (breaking_changes): The flag is gone. (run.sh:3)"}},
 		"nothing":                 {policy.Decision{Reasons: []policy.Reason{{Code: policy.Soaking, Outcome: policy.Hold}}}, facts.Snapshot{}, nil},
 		"a required check failed": {policy.Decision{Reasons: []policy.Reason{failed, {Code: policy.CheckMissing, Outcome: policy.Hold}}}, facts.Snapshot{}, []string{"this check failed: pytest"}},
+		"overtaken":               {policy.Decision{Reasons: []policy.Reason{{Code: policy.BaseChanged, Outcome: policy.Hold, Detail: "uv.lock"}}}, facts.Snapshot{}, []string{"nobody knows whether it still works on the base branch, where the same files changed: uv.lock"}},
+		"overtaken, but it soaks": {policy.Decision{Reasons: []policy.Reason{{Code: policy.BaseChanged, Outcome: policy.Hold}, {Code: policy.Soaking, Outcome: policy.Hold}}}, facts.Snapshot{}, nil},
 		"checks still run":        {policy.Decision{Reasons: []policy.Reason{failed, {Code: policy.CheckPending, Outcome: policy.Hold}}}, facts.Snapshot{}, nil},
 		"a person decides":        {policy.Decision{Reasons: []policy.Reason{failed, {Code: policy.SecretChange, Outcome: policy.NeedsPerson}}}, facts.Snapshot{}, nil},
 		"somebody else pushed":    {policy.Decision{Reasons: []policy.Reason{failed, {Code: policy.ForeignPush, Outcome: policy.NeedsPerson}}}, facts.Snapshot{}, nil},
 		"a conflict":              {policy.Decision{Reasons: []policy.Reason{failed, {Code: policy.MergeConflict, Outcome: policy.Hold}}}, facts.Snapshot{}, nil},
 		"a workflow":              {policy.Decision{Reasons: []policy.Reason{failed}}, facts.Snapshot{Files: []string{".github/workflows/ci.yml"}}, nil},
-		"a repair":                {policy.Decision{Reasons: []policy.Reason{failed}}, facts.Snapshot{Repair: &facts.Repair{}}, nil},
+		"a repair that fails":     {policy.Decision{Reasons: []policy.Reason{failed}}, facts.Snapshot{Repair: &facts.Repair{Current: true}}, []string{"this check failed: pytest"}},
+		"a repair of nothing":     {policy.Decision{Reasons: []policy.Reason{failed}}, facts.Snapshot{Repair: &facts.Repair{}}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

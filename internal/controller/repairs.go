@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/repair"
@@ -26,10 +25,18 @@ func (c *Controller) isRepair(ctx context.Context, repository string, listed git
 func (c *Controller) lookAfterRepair(ctx context.Context, made conclusion) error {
 	subject := made.decision.Subject
 	if made.snapshot.Repair != nil {
-		if index := slices.IndexFunc(made.decision.Reasons, overtaken(made.snapshot)); index >= 0 {
+		if index := slices.IndexFunc(made.decision.Reasons, overtaken(made)); index >= 0 {
 			return c.options.Repairs.LeaveRepair(ctx, subject.Repository, subject.Number, subject.HeadSHA, made.decision.Reasons[index].Detail)
 		}
-		return nil
+		reasons := made.decision.Broken(made.snapshot)
+		if len(reasons) == 0 {
+			return nil
+		}
+		wanted, err := c.options.Repairs.RepairAgain(ctx, subject.Repository, subject.Number, subject.HeadSHA, reasons)
+		if wanted {
+			c.options.Logger.InfoContext(ctx, "another repair wanted", "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA, "reasons", len(reasons))
+		}
+		return err
 	}
 	if !c.repairs(subject.Repository) {
 		return nil
@@ -47,11 +54,14 @@ func (c *Controller) lookAfterRepair(ctx context.Context, made conclusion) error
 	return err
 }
 
-// overtaken tells a conflict from a pull request that GitHub has not looked at yet.
-func overtaken(snapshot facts.Snapshot) func(policy.Reason) bool {
-	conflicts := snapshot.Mergeable != nil && !*snapshot.Mergeable
+// overtaken tells a conflict from a pull request that GitHub has not looked at
+// yet. A changed base branch counts only after the soak: a new repair would
+// start the soak again, and the base branch may change once more before its end.
+func overtaken(made conclusion) func(policy.Reason) bool {
+	conflicts := made.snapshot.Mergeable != nil && !*made.snapshot.Mergeable
+	soaks := slices.ContainsFunc(made.decision.Reasons, func(reason policy.Reason) bool { return reason.Code == policy.Soaking })
 	return func(reason policy.Reason) bool {
-		return reason.Code == policy.BaseChanged || reason.Code == policy.MergeConflict && conflicts
+		return reason.Code == policy.BaseChanged && !soaks || reason.Code == policy.MergeConflict && conflicts
 	}
 }
 

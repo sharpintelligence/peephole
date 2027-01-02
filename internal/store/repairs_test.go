@@ -183,3 +183,53 @@ func TestAnUpdateThatKeepsMovingIsNotRepairedForever(t *testing.T) {
 		t.Errorf("%d orders", made)
 	}
 }
+
+func TestARepairThatFailsGoesBackAFewTimes(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	if _, err := database.WantRepair(t.Context(), brokenUpdate("one")); err != nil {
+		t.Fatal(err)
+	}
+	propose := func(commit string) {
+		t.Helper()
+		if err := database.RepairProposed(t.Context(), onlyRepair(t, database).ID, 9, commit, "done"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again := func(commit string, want bool) {
+		t.Helper()
+		if wanted, err := database.RepairAgain(t.Context(), repository, 9, commit, []string{"lint failed"}); err != nil || wanted != want {
+			t.Fatalf("again from %s: %t, %v", commit, wanted, err)
+		}
+	}
+	propose("first")
+	again("foreign", false)
+	again("first", true)
+	again("first", false)
+	if found := onlyRepair(t, database); found.PullRequest != 9 || found.Order.Number != 7 || found.Order.HeadSHA != "first" || found.Order.Reasons[0] != "lint failed" {
+		t.Errorf("repair = %+v", found)
+	}
+	if found, known, err := database.RepairAt(t.Context(), repository, 9, "first"); err != nil || !known || found.Carried != 7 {
+		t.Errorf("not peephole's while it is repaired: %+v, %t, %v", found, known, err)
+	}
+	if wanted, err := database.WantRepair(t.Context(), brokenUpdate("rebased")); err != nil || wanted {
+		t.Errorf("a second repair beside it: %t, %v", wanted, err)
+	}
+	propose("second")
+	again("second", true)
+	found := onlyRepair(t, database)
+	if gaveUp, err := database.RepairFailed(t.Context(), found.ID, found.Attempts, "nothing", 3); err != nil || gaveUp {
+		t.Fatalf("%t, %v", gaveUp, err)
+	}
+	if err := database.GiveUpRepair(t.Context(), found.ID, "impossible"); err != nil {
+		t.Fatal(err)
+	}
+	again("second", false)
+	if _, known, err := database.RepairAt(t.Context(), repository, 9, "second"); err != nil || !known {
+		t.Errorf("the last repair is forgotten: %t, %v", known, err)
+	}
+	if standing, err := database.StandingRepairs(t.Context()); err != nil || len(standing) != 1 {
+		t.Errorf("standing = %+v, %v", standing, err)
+	}
+}

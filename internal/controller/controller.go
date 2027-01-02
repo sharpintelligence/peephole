@@ -77,6 +77,7 @@ type Fixes interface {
 // WantRepair asks for nothing twice.
 type Repairs interface {
 	WantRepair(ctx context.Context, order repair.Order) (bool, error)
+	RepairAgain(ctx context.Context, repository string, pullRequest int, commitSHA string, reasons []string) (bool, error)
 	RepairAt(ctx context.Context, repository string, pullRequest int, commitSHA string) (store.ProposedRepair, bool, error)
 	LeaveRepair(ctx context.Context, repository string, pullRequest int, commitSHA, reason string) error
 }

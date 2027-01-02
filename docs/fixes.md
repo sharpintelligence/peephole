@@ -83,7 +83,7 @@ The text is for a [Dockerfile or a YAML file](#what-it-fixes) of at most 256 KiB
 
 ## Repairs by coding agents
 
-Where an update fails a check, or a reviewer objects to it, a coding agent can change the code until the update works. It runs in the job service of [`reviews.jobs`](configuration.md#configyaml), which has to let peephole start jobs with a checkout of the repository.
+Where an update fails a check, a reviewer objects to it, or the base branch has since changed the same lock file (`base-changed`), a coding agent can change the code until the update works. It runs in the job service of [`reviews.jobs`](configuration.md#configyaml), which has to let peephole start jobs with a checkout of the repository.
 
 ```yaml
 fixes:
@@ -103,7 +103,7 @@ fixes:
 1. peephole asks for a repair when no check runs any more and nothing else about the update is for a person. It asks once per commit of the bot and at most five times a week for one update, and an update that was given up rests for a week. An update that changes anything in `.github` is not repaired.
 2. The agent starts from the bot's commit, brings it up to date with the base branch and pushes a branch of the job service. Its result names the commit that it pushed, and peephole uses nothing else from that branch. If the job fails or pushes nothing that can be used, peephole tries again, three jobs in all. If the agent says that it cannot be done, no other job follows.
 3. peephole makes one commit of its own from the bot's change and the repair, and opens a pull request under `branch_prefix`. A result that changes anything in `.github`, or more than 100 files, is not used.
-4. That pull request takes the same way as the bot's: the same checks, a new review and the same soak. This holds only for the exact commit that peephole recorded. After a push by anyone else, a person decides.
+4. That pull request takes the same way as the bot's: the same checks, a new review and the same soak. This holds only for the exact commit that peephole recorded. After a push by anyone else, a person decides. If it fails a check or the reviewer objects, it goes back to an agent with what is wrong, up to three times, and the pull request gets the new commit.
 
 A repair stays when the bot only brings its branch up to date. peephole closes it when the bot's pull request is no longer open, when a newer version was repaired, or when the base branch changed the same lock file or conflicts with it. In the last case the update is repaired anew.
 

@@ -3,7 +3,7 @@ A bot that updates dependencies opened pull request #{{.Number}} in {{.Repositor
 Start from the bot's work, not from the default branch:
 1. git fetch origin {{.HeadSHA}} && git reset --hard {{.HeadSHA}}
 2. git fetch origin {{.BaseBranch}} && git merge FETCH_HEAD, and solve conflicts in favour of the update. If git finds no common history, run git fetch --unshallow first.
-3. Find out why the update fails. What speaks against it is listed below.
+3. Find out why the update fails. What speaks against it is listed below. If it is only that the base branch changed, the merge may be all there is to do: have the tool that writes the lock file check it, and go on with the tests.
 4. Make the smallest change that lets this repository work with the new version. Keep the update: do not go back to the old version, and do not update anything else.
 5. Run the tests and linters of the repository the way its CI does, and repeat until they pass.
 6. Commit, and push your branch. Do not open a pull request: that is done for you.

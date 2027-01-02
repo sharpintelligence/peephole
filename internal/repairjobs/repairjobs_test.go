@@ -45,11 +45,13 @@ type bench struct {
 	now         time.Time
 	shared      string
 
-	pulls    []github.ProposedPull
-	squashed []string
-	opened   []string
-	openFail error
-	retired  []string
+	pulls              []github.ProposedPull
+	squashed           []string
+	pointed, described []string
+	branch             string
+	opened             []string
+	openFail           error
+	retired            []string
 }
 
 func (b *bench) List(context.Context) ([]jobs.Job, error) { return b.jobs, nil }
@@ -76,7 +78,10 @@ func (b *bench) Cancel(_ context.Context, id string) error {
 	return nil
 }
 
-func (b *bench) PullRequest(context.Context, string, int) (github.PullRequest, error) {
+func (b *bench) PullRequest(_ context.Context, _ string, number int) (github.PullRequest, error) {
+	if number == 9 {
+		return github.PullRequest{Open: true, HeadSHA: b.branch, BaseBranch: "main"}, nil
+	}
 	return b.live, nil
 }
 
@@ -102,15 +107,26 @@ func (b *bench) MergeBase(context.Context, string, string, string) (string, erro
 }
 
 func (b *bench) Head(context.Context, string, string) (github.BranchHead, bool, error) {
-	return github.BranchHead{}, len(b.squashed) > 0, nil
+	return github.BranchHead{SHA: b.branch}, b.branch != "", nil
 }
 
 func (b *bench) Pulls(context.Context, string, string) ([]github.ProposedPull, error) {
 	return b.pulls, nil
 }
 
-func (b *bench) Squash(_ context.Context, _, branch, parent, source, message string, replace bool) (string, error) {
-	b.squashed = append(b.squashed, strings.Join([]string{branch, parent, source, strconv.FormatBool(replace)}, " ")+"\n"+message)
+func (b *bench) Point(_ context.Context, _, branch, commit string, replace bool) error {
+	b.branch = commit
+	b.pointed = append(b.pointed, fmt.Sprintf("%s %s %t", branch, commit, replace))
+	return nil
+}
+
+func (b *bench) Describe(_ context.Context, _, _ string, number int, _, _, body string) (bool, error) {
+	b.described = append(b.described, fmt.Sprintf("%d %s", number, body))
+	return true, nil
+}
+
+func (b *bench) Squash(_ context.Context, _, parent, source, message string) (string, error) {
+	b.squashed = append(b.squashed, parent+" "+source+"\n"+message)
 	return "commit" + strconv.Itoa(len(b.squashed)), nil
 }
 
@@ -181,7 +197,7 @@ func TestABrokenUpdateBecomesAPullRequestOfPeephole(t *testing.T) {
 	}
 	b.end(jobs.Succeeded, repaired)
 	b.once(t)
-	if len(b.squashed) != 1 || b.squashed[0] != "agent/peephole/repair-7-1 start agenthead false\nUpdate web to 2\n\nRenamed the call.\n\nCarries and repairs #7." {
+	if len(b.squashed) != 1 || b.pointed[0] != "agent/peephole/repair-7-1 commit1 false" || b.squashed[0] != "start agenthead\nUpdate web to 2\n\nRenamed the call.\n\nCarries and repairs #7." {
 		t.Fatalf("squashed = %q", b.squashed)
 	}
 	if len(b.opened) != 1 || !strings.HasPrefix(b.opened[0], "agent/peephole/repair-7-1 main Update web to 2\nThis is #7 ") || !strings.Contains(b.opened[0], "`the check 'pytest' failed`") {
@@ -282,7 +298,7 @@ func TestAFailureToWriteKeepsTheWork(t *testing.T) {
 	}
 	b.openFail = nil
 	b.once(t)
-	if len(b.requests) != 1 || len(b.opened) != 1 || !strings.Contains(b.squashed[1], " true\n") || b.wanted(t) != 0 {
+	if len(b.requests) != 1 || len(b.opened) != 1 || len(b.squashed) != 1 || b.wanted(t) != 0 {
 		t.Errorf("%d jobs, opened %d, %q", len(b.requests), len(b.opened), b.squashed)
 	}
 }
@@ -377,5 +393,89 @@ func TestNoMoreJobsRunThanAllowed(t *testing.T) {
 	b.once(t)
 	if len(b.requests) != 2 {
 		t.Errorf("another job started while one ran: %+v", b.requests[2])
+	}
+}
+
+func TestAnotherRepairGoesToTheSamePullRequest(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.once(t)
+	b.end(jobs.Succeeded, repaired)
+	b.once(t)
+	if wanted, err := b.database.RepairAgain(t.Context(), shop, 9, "commit1", []string{"lint failed"}); err != nil || !wanted {
+		t.Fatalf("%t, %v", wanted, err)
+	}
+	b.pulls, b.shared = []github.ProposedPull{{Number: 9, Open: true}}, "commit1"
+	b.once(t)
+	if len(b.requests) != 2 || b.requests[1].Commit != "commit1" || b.requests[1].Key == b.requests[0].Key || !strings.Contains(b.requests[1].Task, "lint failed") {
+		t.Fatalf("requests = %+v", b.requests)
+	}
+	b.end(jobs.Succeeded, repaired)
+	b.once(t)
+	if len(b.opened) != 1 || len(b.squashed) != 2 || b.pointed[1] != "agent/peephole/repair-7-1 commit2 true" || len(b.described) != 1 || !strings.Contains(b.described[0], "lint failed") {
+		t.Errorf("opened %d, squashed %q", len(b.opened), b.squashed)
+	}
+	if _, known, err := b.database.RepairAt(t.Context(), shop, 9, "commit2"); err != nil || !known {
+		t.Errorf("the new commit is not recorded: %t, %v", known, err)
+	}
+}
+
+func TestARestartAfterThePushLosesNothing(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.once(t)
+	b.end(jobs.Succeeded, repaired)
+	b.once(t)
+	if _, err := b.database.RepairAgain(t.Context(), shop, 9, "commit1", []string{"lint failed"}); err != nil {
+		t.Fatal(err)
+	}
+	b.pulls, b.shared = []github.ProposedPull{{Number: 9, Open: true}}, "commit1"
+	b.once(t)
+	b.end(jobs.Succeeded, repaired)
+	if err := b.database.RepairPushing(t.Context(), 1, "commit2"); err != nil {
+		t.Fatal(err)
+	}
+	b.branch = "commit2"
+	b.once(t)
+	if _, known, err := b.database.RepairAt(t.Context(), shop, 9, "commit2"); err != nil || !known || len(b.squashed) != 1 {
+		t.Errorf("recorded %t, %v, squashed %q", known, err, b.squashed)
+	}
+}
+
+func TestAStrangersPushToARepairEndsTheWorkOnIt(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.once(t)
+	b.end(jobs.Succeeded, repaired)
+	b.once(t)
+	if _, err := b.database.RepairAgain(t.Context(), shop, 9, "commit1", []string{"lint failed"}); err != nil {
+		t.Fatal(err)
+	}
+	b.once(t)
+	b.branch = "foreign"
+	b.once(t)
+	if len(b.cancelled) != 1 || b.wanted(t) != 0 || b.branch != "foreign" || len(b.retired) != 0 {
+		t.Errorf("cancelled %v, %d wanted, %s, %v", b.cancelled, b.wanted(t), b.branch, b.retired)
+	}
+	b.live.Open = false
+	b.once(t)
+	if len(b.retired) != 1 {
+		t.Errorf("not closed after the bot's: %v", b.retired)
+	}
+}
+
+func TestAJobThatNobodyWaitsForIsCancelled(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.once(t)
+	b.jobs[0].Key = "repair-99-0"
+	b.jobs = append(b.jobs, jobs.Job{ID: "1", Key: "review-5"})
+	b.once(t)
+	if len(b.cancelled) != 1 || b.cancelled[0] != "0" {
+		t.Errorf("cancelled = %v", b.cancelled)
 	}
 }

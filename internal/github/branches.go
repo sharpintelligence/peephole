@@ -182,42 +182,55 @@ func (b Branches) Push(ctx context.Context, repository, branch, parent string, f
 	if err := b.post(ctx, repository, &tree, map[string]any{"base_tree": base.Tree.SHA, "tree": entries}, "git", "trees"); err != nil {
 		return "", fmt.Errorf("write tree: %w", err)
 	}
-	return b.commit(ctx, repository, branch, parent, tree.SHA, message, replace)
+	made, err := b.commit(ctx, repository, parent, tree.SHA, message)
+	if err != nil {
+		return "", err
+	}
+	if err := b.Point(ctx, repository, branch, made, replace); err != nil {
+		return "", err
+	}
+	return made, nil
 }
 
 // Squash makes one commit on top of parent with the files that the commit
-// source has, and points the branch at it, as Push does. Neither source nor
-// anything between the two is part of the branch, so all of it is peephole's
-// own work, which GitHub signs.
-func (b Branches) Squash(ctx context.Context, repository, branch, parent, source, message string, replace bool) (string, error) {
-	if err := b.own(branch); err != nil {
-		return "", err
-	}
+// source has. Neither source nor anything between the two is part of it, so
+// all of it is peephole's own work, which GitHub signs. No branch has it until
+// Point is called.
+func (b Branches) Squash(ctx context.Context, repository, parent, source, message string) (string, error) {
 	finished, err := b.gitCommit(ctx, repository, source)
 	if err != nil {
 		return "", err
 	}
-	return b.commit(ctx, repository, branch, parent, finished.Tree.SHA, message, replace)
+	return b.commit(ctx, repository, parent, finished.Tree.SHA, message)
 }
 
-func (b Branches) commit(ctx context.Context, repository, branch, parent, tree, message string, replace bool) (string, error) {
-	var commit struct {
-		SHA string `json:"sha"`
-	}
-	if err := b.post(ctx, repository, &commit, map[string]any{"message": message, "tree": tree, "parents": []string{parent}}, "git", "commits"); err != nil {
-		return "", fmt.Errorf("write commit: %w", err)
+// Point makes a branch end at a commit. With replace an existing branch is
+// moved, otherwise it is created.
+func (b Branches) Point(ctx context.Context, repository, branch, commit string, replace bool) error {
+	if err := b.own(branch); err != nil {
+		return err
 	}
 	var moved struct {
 		Ref string `json:"ref"`
 	}
 	var err error
 	if replace {
-		err = b.client.write(ctx, repository, http.MethodPatch, b.refAddress(repository, "refs", branch), map[string]any{"sha": commit.SHA, "force": true}, &moved)
+		err = b.client.write(ctx, repository, http.MethodPatch, b.refAddress(repository, "refs", branch), map[string]any{"sha": commit, "force": true}, &moved)
 	} else {
-		err = b.post(ctx, repository, &moved, map[string]string{"ref": branchReference + branch, "sha": commit.SHA}, "git", "refs")
+		err = b.post(ctx, repository, &moved, map[string]string{"ref": branchReference + branch, "sha": commit}, "git", "refs")
 	}
 	if err != nil {
-		return "", fmt.Errorf("write branch: %w", err)
+		return fmt.Errorf("write branch: %w", err)
+	}
+	return nil
+}
+
+func (b Branches) commit(ctx context.Context, repository, parent, tree, message string) (string, error) {
+	var commit struct {
+		SHA string `json:"sha"`
+	}
+	if err := b.post(ctx, repository, &commit, map[string]any{"message": message, "tree": tree, "parents": []string{parent}}, "git", "commits"); err != nil {
+		return "", fmt.Errorf("write commit: %w", err)
 	}
 	return commit.SHA, nil
 }

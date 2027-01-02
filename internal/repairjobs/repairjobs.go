@@ -19,6 +19,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/jobs"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/repair"
+	"github.com/sharpintelligence/peephole/internal/safetext"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
@@ -31,6 +32,7 @@ const (
 	leaseDuration = 10 * time.Minute
 	shortSHA      = 12
 	maxFiles      = 100
+	leftoverMark  = "**peephole closed this repair.**"
 
 	proposed = "proposed"
 	gaveUp   = "gave-up"
@@ -49,6 +51,8 @@ type Store interface {
 	OutdateRepair(ctx context.Context, id int64, detail string) error
 	GiveUpRepair(ctx context.Context, id int64, detail string) error
 	RepairProposed(ctx context.Context, id int64, pullRequest int, commitSHA, summary string) error
+	StandingRepairs(ctx context.Context) ([]store.StandingRepair, error)
+	RepairClosed(ctx context.Context, id int64) error
 }
 
 // Jobs is the job service.
@@ -72,6 +76,7 @@ type Branches interface {
 	Pulls(ctx context.Context, repository, branch string) ([]github.ProposedPull, error)
 	Squash(ctx context.Context, repository, branch, parent, source, message string, replace bool) (string, error)
 	Open(ctx context.Context, repository, branch, base, title, body string) (github.ProposedPull, error)
+	Retire(ctx context.Context, repository, branch string, number int, mark, reason string, closed bool) (bool, error)
 }
 
 // Options configure a Desk. AtOnce is how many repairs are worked on at once.
@@ -125,6 +130,9 @@ func (d *Desk) Run(ctx context.Context) {
 func (d *Desk) Once(ctx context.Context) error {
 	if _, held, err := d.Store.Acquire(ctx, leaseName, d.Owner, leaseDuration); err != nil || !held {
 		return err
+	}
+	if err := d.closeLeftovers(ctx); err != nil {
+		d.Logger.WarnContext(ctx, "leftover repairs not closed", "error", err)
 	}
 	wanted, err := d.Store.WantedRepairs(ctx)
 	if err != nil || len(wanted) == 0 {
@@ -266,7 +274,7 @@ func (d *Desk) propose(ctx context.Context, order store.Repair, job jobs.Job, su
 	if err := usable(added.Files); err != nil {
 		return 0, "", err
 	}
-	branch := fmt.Sprintf("%srepair-%d-%s", d.Prefix, bot.Number, bot.HeadSHA[:min(len(bot.HeadSHA), shortSHA)])
+	branch := d.branch(bot.Number, bot.HeadSHA)
 	pulls, err := d.Branches.Pulls(ctx, bot.Repository, branch)
 	if err != nil {
 		return 0, "", err
@@ -287,6 +295,43 @@ func (d *Desk) propose(ctx context.Context, order store.Repair, job jobs.Job, su
 	}
 	opened, err := d.Branches.Open(ctx, bot.Repository, branch, bot.BaseBranch, bot.Title, description(bot, summary))
 	return opened.Number, commit, err
+}
+
+func (d *Desk) branch(number int, head string) string {
+	return fmt.Sprintf("%srepair-%d-%s", d.Prefix, number, head[:min(len(head), shortSHA)])
+}
+
+// closeLeftovers closes the repairs that nobody needs any more, above all
+// those of updates that the bot closed itself.
+func (d *Desk) closeLeftovers(ctx context.Context) error {
+	standing, err := d.Store.StandingRepairs(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, found := range standing {
+		failures = append(failures, d.closeLeftover(ctx, found))
+	}
+	return errors.Join(failures...)
+}
+
+func (d *Desk) closeLeftover(ctx context.Context, found store.StandingRepair) error {
+	reason := found.Leftover
+	if reason == "" {
+		carried, err := d.Reader.PullRequest(ctx, found.Repository, found.Carried)
+		if err != nil || carried.Open {
+			return err
+		}
+		reason = fmt.Sprintf("#%d is no longer open", found.Carried)
+	}
+	closed, err := d.Branches.Retire(ctx, found.Repository, d.branch(found.Carried, found.CarriedSHA), found.PullRequest, leftoverMark, safetext.Code(reason, maxShownReason), true)
+	if err != nil {
+		return err
+	}
+	if closed {
+		d.Logger.InfoContext(ctx, "closed a repair", "repository", found.Repository, "number", found.PullRequest, "carried", found.Carried, "reason", reason)
+	}
+	return d.Store.RepairClosed(ctx, found.ID)
 }
 
 // usable refuses what an agent may never change. Everything else is judged

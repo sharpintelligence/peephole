@@ -20,6 +20,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/repair"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/upstream"
@@ -72,6 +73,14 @@ type Fixes interface {
 	Retire(ctx context.Context, left pinfix.Leftover) (pinfix.Retired, error)
 }
 
+// Repairs keeps what coding agents are asked to repair and what came of it.
+// WantRepair asks for nothing twice.
+type Repairs interface {
+	WantRepair(ctx context.Context, order repair.Order) (bool, error)
+	RepairAt(ctx context.Context, repository string, pullRequest int, commitSHA string) (store.ProposedRepair, bool, error)
+	LeaveRepair(ctx context.Context, repository string, pullRequest int, commitSHA, reason string) error
+}
+
 // Options configure a Controller. Enrichers may be empty and Reviews may be
 // nil. Without Modules, changes of Go modules go to a person. A uv.lock file is
 // compared wherever a rule of the Policy names pypi, and its packages need
@@ -80,32 +89,37 @@ type Fixes interface {
 // FixRepositories, no fix is proposed. Fixes are worked off beside the polls
 // by Run, so that neither a decision nor a merge waits for one. Without Inner,
 // an action that moves a pin inside goes to a person.
+// Without Repairs, or for repositories not in RepairRepositories, no agent is
+// asked to repair an update. Without Repairs the pull request of a repair is
+// nobody's that peephole knows, so it is not looked at.
 // PinRules only word the reason for a version whose checksums stayed, also
 // when no fix is proposed.
 type Options struct {
-	GitHub          GitHub
-	Releases        Releases
-	Modules         Modules
-	Inner           Inner
-	Store           Store
-	Polls           PollRecorder
-	Policy          *policy.Policy
-	Verdicts        review.Source
-	Reviews         Reviews
-	Merging         *Merging
-	Fixes           Fixes
-	FixRepositories []string
-	PinRules        map[string][]pinfix.Rule
-	Enrichers       []Enricher
-	Repositories    []string
-	Interval        time.Duration
-	MaxAttempts     int
-	Comment         bool
-	Owner           string
-	Build           string
-	Logger          *slog.Logger
-	Metrics         *metrics.Registry
-	Now             func() time.Time
+	GitHub             GitHub
+	Releases           Releases
+	Modules            Modules
+	Inner              Inner
+	Store              Store
+	Polls              PollRecorder
+	Policy             *policy.Policy
+	Verdicts           review.Source
+	Reviews            Reviews
+	Merging            *Merging
+	Fixes              Fixes
+	FixRepositories    []string
+	Repairs            Repairs
+	RepairRepositories []string
+	PinRules           map[string][]pinfix.Rule
+	Enrichers          []Enricher
+	Repositories       []string
+	Interval           time.Duration
+	MaxAttempts        int
+	Comment            bool
+	Owner              string
+	Build              string
+	Logger             *slog.Logger
+	Metrics            *metrics.Registry
+	Now                func() time.Time
 }
 
 // Controller runs the polling loop. It remembers which pull requests are
@@ -147,7 +161,7 @@ func New(options Options) *Controller {
 		broken:   map[string]bool{},
 		gatherer: gatherer{
 			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store, inner: options.Inner,
-			enrichers: options.Enrichers, pinRules: options.PinRules, logger: options.Logger, now: options.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
+			enrichers: options.Enrichers, pinRules: options.PinRules, logger: options.Logger, now: options.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{}, repairs: options.Repairs,
 		},
 		measured: measurements{
 			polls:     registry.NewCounter("peephole_polls_total", "Polls of a repository by result.", "repository", "result"),
@@ -303,7 +317,11 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (res
 	var numbers []int
 	var ours []github.PullRequest
 	for _, pull := range pulls {
-		if c.options.Policy.IsBot(pull.Author.ID) {
+		known, err := c.isRepair(ctx, repository, pull)
+		if err != nil {
+			return resultFailed, err
+		}
+		if known || c.options.Policy.IsBot(pull.Author.ID) {
 			numbers, ours = append(numbers, pull.Number), append(ours, pull)
 		}
 	}
@@ -405,6 +423,9 @@ func (c *Controller) examine(ctx context.Context, lease store.Lease, repository 
 		return made, err
 	}
 	awaitsFix := c.queueFix(made)
+	if err := c.lookAfterRepair(ctx, made); err != nil {
+		return made, err
+	}
 	if made.decision.Outcome == policy.Merge && c.merges(repository) {
 		made, err = c.merge(ctx, lease, made, listed)
 	}

@@ -69,9 +69,20 @@ type Snapshot struct {
 	Labels         []string        `json:"labels,omitempty"`
 	Rollback       *RollbackReport `json:"rollback,omitempty"`
 	Incomplete     []string        `json:"incomplete,omitempty"`
+	Repair         *Repair         `json:"repair,omitempty"`
 
 	// FailedSteps are the failures behind what is missing. They are not kept with the facts.
 	FailedSteps []FailedStep `json:"-"`
+}
+
+// Repair says that peephole's own record has the head of this pull request as
+// the commit it made from the work of a coding agent. Number is the update
+// bot's pull request which that commit carries, and HeadSHA the commit it was
+// made from. Current tells whether the bot still has it open.
+type Repair struct {
+	Number  int    `json:"number"`
+	HeadSHA string `json:"head_sha"`
+	Current bool   `json:"current"`
 }
 
 // Commit is one commit on the branch, with the identity GitHub verified.

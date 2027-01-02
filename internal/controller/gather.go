@@ -132,6 +132,7 @@ type gatherer struct {
 	now       func() time.Time
 	maxAge    time.Duration
 	diffs     map[string]reading
+	repairs   Repairs
 }
 
 // reading is what the changed files say.
@@ -161,6 +162,7 @@ func (g gatherer) gather(ctx context.Context, repository string, number int) (fa
 		name string
 		run  func(context.Context, github.PullRequest, *facts.Snapshot) error
 	}{
+		{"what it repairs", g.addRepair},
 		{"commits and files", g.addChange},
 		{"pins inside the actions", g.addInner},
 		{"push history", g.addPushes},
@@ -213,6 +215,24 @@ func describePull(repository string, pull github.PullRequest) facts.Snapshot {
 		Title:   pull.Title, Description: shorten(pull.Description), URL: pull.URL, BaseSHA: pull.BaseSHA, DefaultBranch: pull.DefaultBranch,
 		HeadBranch: pull.HeadBranch, HeadRepository: pull.HeadRepository, Author: pull.Author, Labels: pull.Labels,
 	}
+}
+
+// addRepair says which update a pull request repairs, if peephole made its head.
+func (g gatherer) addRepair(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
+	if g.repairs == nil || g.policy.IsBot(pull.Author.ID) {
+		return nil
+	}
+	recorded, known, err := g.repairs.RepairAt(ctx, snapshot.Subject.Repository, pull.Number, pull.HeadSHA)
+	if err != nil || !known {
+		return err
+	}
+	snapshot.Repair = &facts.Repair{Number: recorded.Carried, HeadSHA: recorded.CarriedSHA}
+	carried, err := g.gitHub.PullRequest(ctx, snapshot.Subject.Repository, recorded.Carried)
+	if err != nil {
+		return err
+	}
+	snapshot.Repair.Current = carried.Open
+	return nil
 }
 
 func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {

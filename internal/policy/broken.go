@@ -1,0 +1,53 @@
+package policy
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/review"
+)
+
+const workflowsPath = ".github/"
+
+// Broken says what a coding agent would have to repair before the change could
+// be merged: checks that failed, and what a reviewer objects to. It is empty
+// while checks still run, for what a person has to decide anyway, for a change
+// that is a repair itself, and for one of workflows, which no agent may write.
+func (d Decision) Broken(snapshot facts.Snapshot) []string {
+	waits := func(reason Reason) bool {
+		return reason.Outcome == NeedsPerson || reason.Code == CheckPending
+	}
+	workflow := func(file string) bool { return strings.HasPrefix(file, workflowsPath) }
+	if snapshot.Repair != nil || !d.Carriable() || slices.ContainsFunc(d.Reasons, waits) || slices.ContainsFunc(snapshot.Files, workflow) {
+		return nil
+	}
+	var found []string
+	for _, reason := range d.Reasons {
+		if reason.Code == CheckFailed {
+			found = append(found, "this check failed: "+reason.Detail)
+		}
+		if reason.Code == VerdictHolds {
+			found = append(found, objections(d.Verdict)...)
+		}
+	}
+	return found
+}
+
+func objections(verdict *review.Verdict) []string {
+	if verdict == nil || verdict.Report == nil {
+		return nil
+	}
+	var found []string
+	for question, answer := range verdict.Report.Answers {
+		if answer.Reply != question.SpeaksAgainst() {
+			continue
+		}
+		for _, claim := range answer.Claims {
+			found = append(found, fmt.Sprintf("a reviewer objects (%s): %s (%s)", question, claim.Text, strings.Join(claim.Sources, ", ")))
+		}
+	}
+	slices.Sort(found)
+	return found
+}

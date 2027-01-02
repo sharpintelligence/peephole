@@ -8,7 +8,7 @@ CREATE TABLE repairs (
     base_branch text NOT NULL,
     title text NOT NULL,
     reasons jsonb NOT NULL CHECK (jsonb_typeof(reasons) = 'array' AND jsonb_array_length(reasons) > 0),
-    state text NOT NULL DEFAULT 'wanted' CHECK (state IN ('wanted', 'proposed', 'given-up', 'outdated')),
+    state text NOT NULL DEFAULT 'wanted' CHECK (state IN ('wanted', 'given-up', 'outdated', 'proposed', 'leftover', 'closed')),
     attempts integer NOT NULL DEFAULT 0,
     detail text NOT NULL DEFAULT '',
     commit_sha text NOT NULL DEFAULT '',
@@ -17,9 +17,9 @@ CREATE TABLE repairs (
     ended_at timestamptz,
     UNIQUE (repository, number, head_sha),
     CHECK ((state = 'wanted') = (ended_at IS NULL)),
-    CHECK ((state = 'proposed') = (pull_request IS NOT NULL)),
-    CHECK (state <> 'proposed' OR commit_sha <> '')
+    CHECK ((state IN ('proposed', 'leftover', 'closed')) = (pull_request IS NOT NULL)),
+    CHECK ((commit_sha <> '') = (pull_request IS NOT NULL))
 );
 
 CREATE INDEX repairs_wanted ON repairs (id) WHERE state = 'wanted';
-CREATE INDEX repairs_by_commit ON repairs (repository, commit_sha) WHERE state = 'proposed';
+CREATE INDEX repairs_standing ON repairs (repository, number) WHERE state IN ('proposed', 'leftover');

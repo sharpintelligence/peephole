@@ -118,10 +118,14 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	if err != nil {
 		return err
 	}
+	repairing, err := repairDesk(settings, database, gitHub, owner, registry, logger)
+	if err != nil {
+		return err
+	}
 	definitions := &action.Enricher{GitHub: actions}
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk, Merging: merging(settings, gitHub, database),
-		Fixes: fixes, FixRepositories: settings.FixingRepositories(), PinRules: settings.Fixes.Pins,
+		Fixes: fixes, FixRepositories: settings.FixingRepositories(), Repairs: repairs(settings, database), RepairRepositories: settings.RepairingRepositories(), PinRules: settings.Fixes.Pins,
 		Releases: releases, Modules: modules, Inner: definitions,
 		Enrichers:    enrichers(settings, database, public, packages, actions, definitions, gitHub, releases, logger),
 		Repositories: settings.Repositories, Interval: settings.Interval(), MaxAttempts: *settings.Reviews.MaxAttempts, Comment: settings.Comments.Enabled,
@@ -166,6 +170,9 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	if settings.Reviews.Jobs != nil {
 		running.Go(func() { reviewJobs(settings.Reviews, database, gitHub, owner, registry, logger).Run(ctx) })
 	}
+	if repairing != nil {
+		running.Go(func() { repairing.Run(ctx) })
+	}
 	running.Wait()
 	if cause := context.Cause(ctx); errors.Is(cause, store.ErrNewerSchema) {
 		failures = append(failures, cause)
@@ -189,11 +196,7 @@ func fixer(settings *config.Config, gitHub *github.Client) (controller.Fixes, er
 	if !settings.Fixes.Enabled {
 		return nil, nil
 	}
-	writer, err := github.New(github.Options{APIURL: settings.FixAPIURL(), Credentials: fixCredentials(settings)})
-	if err != nil {
-		return nil, err
-	}
-	branches, err := writer.Branches(settings.Fixes.BranchPrefix)
+	branches, err := ownBranches(settings)
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +205,14 @@ func fixer(settings *config.Config, gitHub *github.Client) (controller.Fixes, er
 		return nil, err
 	}
 	return &pinfix.Proposer{Planner: planned, Branches: branches, Reader: gitHub, Now: time.Now}, nil
+}
+
+func ownBranches(settings *config.Config) (github.Branches, error) {
+	writer, err := github.New(github.Options{APIURL: settings.FixAPIURL(), Credentials: fixCredentials(settings)})
+	if err != nil {
+		return github.Branches{}, err
+	}
+	return writer.Branches(settings.Fixes.BranchPrefix)
 }
 
 func fixCredentials(settings *config.Config) github.Credentials {

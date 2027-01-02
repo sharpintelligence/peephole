@@ -194,3 +194,25 @@ func TestFixesNameTheKeysThatSignForAProject(t *testing.T) {
 		}
 	}
 }
+
+func TestRepairsByAgentsNeedAJobService(t *testing.T) {
+	t.Parallel()
+
+	const agents = fixing + "  agents: {repositories: [acme/shop], time_limit: 90m}\n"
+	const service = "reviews: {enabled: true, jobs: {url: \"https://jobs.example\", token_file: /j}}\n"
+	parsed, err := config.Parse([]byte(agents + service))
+	if err != nil || !slices.Equal(parsed.RepairingRepositories(), []string{"acme/shop"}) || parsed.Fixes.Agents.Agent != "pi" || *parsed.Fixes.Agents.AtOnce != 1 {
+		t.Fatalf("repairs are off: %+v, %v", parsed, err)
+	}
+	for name, test := range map[string]struct{ text, want string }{
+		"no job service":         {agents, "fixes.agents needs reviews.jobs"},
+		"a repository not fixed": {strings.Replace(agents, "{repositories: [acme/shop]", "{repositories: [acme/other]", 1) + service, "is not listed in fixes.repositories"},
+		"no repository":          {strings.Replace(agents, "repositories: [acme/shop], ", "", 1) + service, "fixes.agents needs repositories"},
+		"too long":               {strings.Replace(agents, "90m", "3h", 1) + service, "fixes.agents.time_limit must be"},
+		"none at once":           {strings.Replace(agents, "90m", "90m, at_once: 0", 1) + service, "fixes.agents.at_once must be"},
+	} {
+		if _, err := config.Parse([]byte(test.text)); !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+	}
+}

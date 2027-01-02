@@ -3,6 +3,7 @@ package repairjobs_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -42,6 +43,7 @@ type bench struct {
 	squashed []string
 	opened   []string
 	openFail error
+	retired  []string
 }
 
 func (b *bench) List(context.Context) ([]jobs.Job, error) { return b.jobs, nil }
@@ -102,6 +104,11 @@ func (b *bench) Open(_ context.Context, _, branch, base, title, body string) (gi
 	}
 	b.opened = append(b.opened, branch+" "+base+" "+title+"\n"+body)
 	return github.ProposedPull{Number: 9, Open: true}, nil
+}
+
+func (b *bench) Retire(_ context.Context, _, branch string, number int, _, reason string, closed bool) (bool, error) {
+	b.retired = append(b.retired, fmt.Sprintf("%s %d %t %s", branch, number, closed, reason))
+	return true, nil
 }
 
 func newBench(t *testing.T) *bench {
@@ -268,5 +275,42 @@ func TestABusyServiceIsWaitedFor(t *testing.T) {
 	b.once(t)
 	if len(b.requests) != 1 {
 		t.Errorf("%d jobs", len(b.requests))
+	}
+}
+
+func TestARepairIsClosedOnceNobodyNeedsIt(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change func(*testing.T, *bench)
+		want   string
+	}{
+		"the bot closed its own": {func(_ *testing.T, b *bench) { b.live.Open = false }, "`#7 is no longer open`"},
+		"the base branch moved on": {func(t *testing.T, b *bench) {
+			t.Helper()
+			if err := b.database.LeaveRepair(t.Context(), shop, 9, "commit1", "uv.lock changed"); err != nil {
+				t.Fatal(err)
+			}
+		}, "`uv.lock changed`"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			b := newBench(t)
+			b.once(t)
+			b.end(jobs.Succeeded, repaired)
+			b.once(t)
+			b.live.HeadSHA = "rebased"
+			b.once(t)
+			if len(b.retired) != 0 {
+				t.Fatalf("closed early: %q", b.retired)
+			}
+			test.change(t, b)
+			b.once(t)
+			b.once(t)
+			if len(b.retired) != 1 || b.retired[0] != "agent/peephole/repair-7-0123456789ab 9 true "+test.want {
+				t.Errorf("retired = %q", b.retired)
+			}
+		})
 	}
 }

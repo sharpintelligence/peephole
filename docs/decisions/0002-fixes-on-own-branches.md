@@ -1,11 +1,11 @@
 # 0002: Fixes go on peephole's own branches, with a credential of their own
 
 - Status: Accepted
-- Date: 2026-12-28
+- Date: 2027-01-01
 
 ## Context
 
-Many updates need more than the version bump the update bot makes: a checksum next to a version stays at the old release, so the build fails until a person computes the new one. In this repository every Renovate pull request for Syft and Grype failed that way, and a person fixed each by hand from the project's signed checksum file. The work is mechanical, and a check can establish the right answer by comparing sources rather than by judging anything.
+Many updates need more than the version bump the update bot makes: a checksum next to a version stays at the old release, so the build fails until a person computes the new one. In this repository every Renovate pull request for Syft and Grype failed that way, and a person fixed each by hand from the project's signed checksum file. The work is mechanical, and a check can establish the right answer by comparing sources rather than by judging anything. Other updates break the code that uses them, and only somebody who can change that code can bring them in.
 
 Until now peephole could not write code. [ADR 0001](0001-two-key-approval.md) keeps merging out of its reach, and only the update bot's own work can qualify for a merge. A fix needs some write access, and where it goes decides what a mistake or a stolen credential can do:
 
@@ -19,9 +19,11 @@ When fixes are switched on, peephole pushes the fix to a branch of its own, unde
 
 - Writing uses a second GitHub credential, configured separately from the one that reads. Only the code that writes fixes holds it, and that code refuses every branch outside the prefix before it sends a request.
 - A fix is proposed only for a pull request that peephole has established as the bot's own work: open, mergeable, every fact gathered, every commit and push verifiably the bot's.
-- A fix is never approved or merged by peephole: its pull request does not come from the update bot, so the checks of ADR 0001 refuse it like any other. A person merges it.
-- A fix whose bot pull request moved to a new commit is rebuilt on top of it, and its title and description are written anew, so that the evidence is that of the commit it carries.
-- peephole ends its work on an open fix that the bot's pull request left behind, once, with the reason at the top of the fix's description, written in the same request. It closes the fix when the bot's pull request moved to a commit that leaves no checksum behind or that changes a file in a way that gets no fix, and says which. It closes the fix as well when the bot's pull request was closed without a merge, or was merged and the base branch already has every file that the fix changes, byte for byte. It only marks the fix, and leaves it open, when the bot's pull request was merged and the files differ or cannot be compared, because the fix may then be the one thing that repairs the base branch, and when a fix for the bot's new commit is refused, because a person has to decide then.
+- A checksum fix is never approved or merged by peephole: its pull request does not come from the update bot, so the checks of ADR 0001 refuse it like any other. A person merges it.
+- A repair is written by a coding agent in a sandbox that holds neither of peephole's credentials, for an update that fails a check or that a reviewer objects to. peephole makes one commit of it on the base branch, with the bot's change inside, records that commit, and judges the pull request like one of the bot. The agent's own commits and branch are not part of it. What an agent wrote is never used if it touches `.github`, because that decides what the checks are.
+- A checksum fix whose bot pull request moved to a new commit is rebuilt on top of it, and its title and description are written anew, so that the evidence is that of the commit it carries.
+- A repair stays while the bot only brings its branch up to date. It is closed when the bot's pull request is no longer open, when a newer version was repaired, or when the base branch has overtaken it.
+- peephole ends its work on an open checksum fix that the bot's pull request left behind, once, with the reason at the top of the fix's description, written in the same request. It closes the fix when the bot's pull request moved to a commit that leaves no checksum behind or that changes a file in a way that gets no fix, and says which. It closes the fix as well when the bot's pull request was closed without a merge, or was merged and the base branch already has every file that the fix changes, byte for byte. It only marks the fix, and leaves it open, when the bot's pull request was merged and the files differ or cannot be compared, because the fix may then be the one thing that repairs the base branch, and when a fix for the bot's new commit is refused, because a person has to decide then.
 - Where fixes are off, peephole writes nothing. It neither closes nor marks the fixes that are open there; the operator does.
 - A fix that is closed stays closed, whoever closed it, and a fix whose description starts with the notice is left alone, open or not. peephole never reopens a pull request.
 - Every pull request from a branch under the prefix that is named for a fix counts as peephole's. Before one is closed or marked for a bot pull request that is gone, GitHub must say that the pull request it carries is the update bot's and no longer open, with the time it was closed. Before one is closed or marked because of a commit, GitHub must say that the bot's pull request is still open at that commit.
@@ -37,10 +39,11 @@ Pros:
 - CI runs the fix as a pull request from another branch, so a repository can give that prefix no secrets.
 - Write access can be limited to a branch prefix by whoever issues the credential, and peephole refuses other branches as well.
 - A person sees the bot's change and the fix side by side, with the evidence in the description.
-- Nothing about it is ever merged automatically, so a wrong fix costs a person's review, not a deployment.
+- A wrong checksum fix costs a person's review, not a deployment. A wrong repair has to get past the checks of the repository and a review first.
 
 Cons:
-- Two pull requests for one update; the person closes the bot's after merging the fix.
+- Two pull requests for one update; the bot's has to be closed after the fix is merged.
+- Code that an agent wrote can be merged without a person having read it.
 - The credential can write contents, which peephole never needed before. A stolen one can push to branches under the prefix, open pull requests, and change the title, description and state of pull requests.
 - GitHub only lets a credential limit writes by branch through rulesets or a token issuer that checks the ref; on its own a token for contents can write every branch.
 - A bot pull request that changes a workflow needs the workflows permission as well, or GitHub refuses the branch.

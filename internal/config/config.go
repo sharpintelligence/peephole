@@ -232,6 +232,7 @@ func (c *Config) problems() []string {
 		err := gomodule.ValidatePattern(pattern)
 		require(err == nil, "go.private_modules: %v", err)
 	}
+	require(c.Fixes.Agents == nil || c.Reviews.Enabled && c.Reviews.Jobs != nil, "fixes.agents needs reviews.jobs, the service that runs the agents")
 	return slices.Concat(found, c.Report.problems(), c.GitHub.problems(), c.Reviews.problems(), c.mergeProblems(seen), c.Fixes.problems(seen), c.Scan.problems(), c.Rendering.problems(seen))
 }
 

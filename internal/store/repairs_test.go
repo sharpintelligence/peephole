@@ -95,3 +95,56 @@ func TestOnlyACommitThatPeepholeMadeIsARepair(t *testing.T) {
 		}
 	}
 }
+
+func TestAProposedRepairOutlivesARebaseButNotANewVersion(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	want := func(head, title string, expected bool) {
+		t.Helper()
+		order := brokenUpdate(head)
+		order.Title = title
+		if wanted, err := database.WantRepair(t.Context(), order); err != nil || wanted != expected {
+			t.Fatalf("%s %s: %t, %v", head, title, wanted, err)
+		}
+	}
+	propose := func(number int, commit string) {
+		t.Helper()
+		if err := database.RepairProposed(t.Context(), onlyRepair(t, database).ID, number, commit, "done"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	standing := func() []store.StandingRepair {
+		t.Helper()
+		found, err := database.StandingRepairs(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	want("one", "Update web to 2", true)
+	propose(9, "first")
+	want("two", "Update web to 2", false)
+	want("three", "Update web to 3", true)
+	if found := standing(); len(found) != 1 || found[0].Leftover != "" || found[0].PullRequest != 9 || found[0].CarriedSHA != "one" {
+		t.Fatalf("standing = %+v", found)
+	}
+	propose(10, "second")
+	found := standing()
+	if len(found) != 2 || found[0].Leftover == "" || found[1].Leftover != "" {
+		t.Fatalf("standing = %+v", found)
+	}
+	if err := database.RepairClosed(t.Context(), found[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.LeaveRepair(t.Context(), repository, 10, "second", "overtaken"); err != nil {
+		t.Fatal(err)
+	}
+	if found := standing(); len(found) != 1 || found[0].Leftover != "overtaken" {
+		t.Errorf("standing = %+v", found)
+	}
+	if _, known, err := database.RepairAt(t.Context(), repository, 10, "second"); err != nil || known {
+		t.Errorf("a leftover counts: %t, %v", known, err)
+	}
+	want("four", "Update web to 3", true)
+}

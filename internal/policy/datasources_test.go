@@ -106,6 +106,7 @@ func everyCheck() map[policy.Code]spoiled {
 		policy.ForeignRepository:   {every: func(s *facts.Snapshot) { s.HeadRepository = "mallory/shop" }},
 		policy.UnexpectedBase:      {every: func(s *facts.Snapshot) { s.DefaultBranch = "trunk" }},
 		policy.ForeignPush:         {every: func(s *facts.Snapshot) { s.Pushes[0].Actor.ID = strangerID }},
+		policy.RepairOutdated:      {every: func(s *facts.Snapshot) { s.Repair = &facts.Repair{Number: 3} }},
 		policy.PushHistoryBehind:   {every: func(s *facts.Snapshot) { s.Pushes = nil }},
 		policy.UnverifiedCommit:    {every: func(s *facts.Snapshot) { s.Commits[0].Verified = false }},
 		policy.WorkflowChange:      {every: func(s *facts.Snapshot) { s.Files = append(s.Files, ".github/workflows/other.yml") }},

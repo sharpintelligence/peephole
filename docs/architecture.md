@@ -811,6 +811,7 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_last_successful_image_scan_timestamp_seconds` | When a scan worker last delivered a result |
 | `peephole_fixes_waiting` | [Fixes](fixes.md) that wait to be proposed, closed or marked. Only with fixes on. They are worked off one at a time, so it rises with each poll and falls to 0 again. Alert when it stays above 0 for hours. |
 | `peephole_fix_proposals_total` | Proposals of fixes by `result`, as below |
+| `peephole_repairs_total` | [Repairs by coding agents](fixes.md#repairs-by-coding-agents) by `result`: `proposed`, `failed` for a job that came to nothing, `gave-up` if the agent says that it cannot be done, `outdated` if the bot's pull request moved on meanwhile. Only with `fixes.agents`. |
 | `peephole_github_requests_remaining` | Requests left before GitHub's rate limit |
 
 The results of `peephole_fix_proposals_total`:

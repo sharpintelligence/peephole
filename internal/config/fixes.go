@@ -1,17 +1,25 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/pinfix"
+	"github.com/sharpintelligence/peephole/internal/strictyaml"
 )
 
 // DefaultBranchPrefix begins the branches of peephole's fixes unless fixes.branch_prefix is set.
 const DefaultBranchPrefix = "agent/peephole/"
+
+const (
+	defaultRepairTimeLimit = time.Hour
+	maxRepairTimeLimit     = 2 * time.Hour
+)
 
 var botBranchPrefixes = []string{"renovate/", "dependabot/"}
 
@@ -29,6 +37,16 @@ type Fixes struct {
 	Pins         map[string][]pinfix.Rule      `yaml:"pins"`
 	Hosts        map[string]pinfix.Host        `yaml:"hosts"`
 	Keys         map[string]pinfix.SigningKeys `yaml:"keys"`
+	Agents       *RepairAgents                 `yaml:"agents"`
+}
+
+// RepairAgents says where coding agents repair updates that fail their checks
+// or that a reviewer objects to. They run in the job service of reviews.jobs.
+type RepairAgents struct {
+	Repositories []string             `yaml:"repositories"`
+	Agent        string               `yaml:"agent"`
+	TimeLimit    *strictyaml.Duration `yaml:"time_limit"`
+	AtOnce       *int                 `yaml:"at_once"`
 }
 
 // FixCredentials are a second GitHub credential, which can write. They are
@@ -55,9 +73,22 @@ func (c *Config) FixingRepositories() []string {
 	return c.Fixes.Repositories
 }
 
+// RepairingRepositories lists where coding agents repair updates.
+func (c *Config) RepairingRepositories() []string {
+	if !c.Fixes.Enabled || c.Fixes.Agents == nil {
+		return nil
+	}
+	return c.Fixes.Agents.Repositories
+}
+
 func (f *Fixes) applyDefaults() {
 	if f.BranchPrefix == "" {
 		f.BranchPrefix = DefaultBranchPrefix
+	}
+	if f.Agents != nil {
+		f.Agents.Agent = cmp.Or(f.Agents.Agent, defaultJobAgent)
+		fillIn(&f.Agents.TimeLimit, strictyaml.Duration(defaultRepairTimeLimit))
+		fillIn(&f.Agents.AtOnce, 1)
 	}
 }
 
@@ -80,6 +111,7 @@ func (f Fixes) problems(watched map[string]bool) []string {
 		require(!seen[name], "fixes.repositories: %q is listed twice", repository)
 		seen[name] = true
 	}
+	found = append(found, f.agentProblems(seen)...)
 	found = append(found, f.hostProblems()...)
 	found = append(found, f.keyProblems()...)
 	found = append(found, f.pinProblems(seen)...)
@@ -91,6 +123,28 @@ func (f Fixes) problems(watched map[string]bool) []string {
 	if f.Enabled {
 		require(len(f.Repositories) > 0, "fixes.enabled needs fixes.repositories")
 		require(configured == 1, "fixes.enabled needs fixes.github, a credential of its own that can write")
+	}
+	return found
+}
+
+func (f Fixes) agentProblems(fixing map[string]bool) []string {
+	if f.Agents == nil {
+		return nil
+	}
+	var found []string
+	if len(f.Agents.Repositories) == 0 {
+		found = append(found, "fixes.agents needs repositories")
+	}
+	for _, repository := range f.Agents.Repositories {
+		if !fixing[strings.ToLower(repository)] {
+			found = append(found, fmt.Sprintf("fixes.agents: %q is not listed in fixes.repositories", repository))
+		}
+	}
+	if limit := time.Duration(*f.Agents.TimeLimit); limit < time.Minute || limit > maxRepairTimeLimit {
+		found = append(found, fmt.Sprintf("fixes.agents.time_limit must be between 1m and %s", maxRepairTimeLimit))
+	}
+	if *f.Agents.AtOnce < 1 {
+		found = append(found, "fixes.agents.at_once must be at least 1")
 	}
 	return found
 }

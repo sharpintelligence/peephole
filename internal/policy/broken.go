@@ -12,7 +12,8 @@ import (
 const workflowsPath = ".github/"
 
 // Broken says what a coding agent would have to repair before the change could
-// be merged: checks that failed, and what a reviewer objects to. It is empty
+// be merged: checks that failed, what a reviewer objects to, and a base branch
+// that has overtaken the change, which many bots leave until their next run. It is empty
 // while checks still run, for what a person has to decide anyway, for a change
 // that is a repair itself, and for one of workflows, which no agent may write.
 func (d Decision) Broken(snapshot facts.Snapshot) []string {
@@ -27,6 +28,9 @@ func (d Decision) Broken(snapshot facts.Snapshot) []string {
 	for _, reason := range d.Reasons {
 		if reason.Code == CheckFailed {
 			found = append(found, "this check failed: "+reason.Detail)
+		}
+		if reason.Code == BaseChanged {
+			found = append(found, "nobody knows whether it still works on the base branch, where the same files changed: "+reason.Detail)
 		}
 		if reason.Code == VerdictHolds {
 			found = append(found, objections(d.Verdict)...)

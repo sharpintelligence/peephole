@@ -83,7 +83,7 @@ The text is for a [Dockerfile or a YAML file](#what-it-fixes) of at most 256 KiB
 
 ## Repairs by coding agents
 
-Where an update fails a check, or a reviewer objects to it, a coding agent can change the code until the update works. It runs in the job service of [`reviews.jobs`](configuration.md#configyaml), which has to let peephole start jobs with a checkout of the repository.
+Where an update fails a check, a reviewer objects to it, or the base branch has since changed the same lock file (`base-changed`), a coding agent can change the code until the update works. It runs in the job service of [`reviews.jobs`](configuration.md#configyaml), which has to let peephole start jobs with a checkout of the repository.
 
 ```yaml
 fixes:

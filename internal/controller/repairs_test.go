@@ -78,6 +78,12 @@ func TestARepairGoesThroughTheSameStepsAsAnUpdate(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), `SELECT coalesce(facts->>'unverified_description', '') FROM decisions WHERE number = 9 ORDER BY id DESC LIMIT 1`).Scan(&description); err != nil || description != "The bot's words" {
 		t.Errorf("described as %q, %v", description, err)
 	}
+	f.gitHub.checks[0].State = facts.CheckFailed
+	f.poll(t)
+	if wanted, err := f.database.WantedRepairs(t.Context()); err != nil || len(wanted) != 1 || wanted[0].PullRequest != 9 || wanted[0].Order.HeadSHA != made {
+		t.Fatalf("a failing repair does not go back: %+v, %v", wanted, err)
+	}
+	f.gitHub.checks[0].State = facts.CheckPassed
 	f.gitHub.gone = []github.PullRequest{{Number: 7}}
 	f.gitHub.pulls = f.gitHub.pulls[1:]
 	f.poll(t)

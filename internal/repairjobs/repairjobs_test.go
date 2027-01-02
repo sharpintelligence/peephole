@@ -76,7 +76,10 @@ func (b *bench) Cancel(_ context.Context, id string) error {
 	return nil
 }
 
-func (b *bench) PullRequest(context.Context, string, int) (github.PullRequest, error) {
+func (b *bench) PullRequest(_ context.Context, _ string, number int) (github.PullRequest, error) {
+	if number == 9 {
+		return github.PullRequest{Open: true, HeadSHA: "commit1", BaseBranch: "main"}, nil
+	}
 	return b.live, nil
 }
 
@@ -377,5 +380,30 @@ func TestNoMoreJobsRunThanAllowed(t *testing.T) {
 	b.once(t)
 	if len(b.requests) != 2 {
 		t.Errorf("another job started while one ran: %+v", b.requests[2])
+	}
+}
+
+func TestAnotherRepairGoesToTheSamePullRequest(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.once(t)
+	b.end(jobs.Succeeded, repaired)
+	b.once(t)
+	if wanted, err := b.database.RepairAgain(t.Context(), shop, 9, "commit1", []string{"lint failed"}); err != nil || !wanted {
+		t.Fatalf("%t, %v", wanted, err)
+	}
+	b.pulls, b.shared = []github.ProposedPull{{Number: 9, Open: true}}, "commit1"
+	b.once(t)
+	if len(b.requests) != 2 || b.requests[1].Commit != "commit1" || b.requests[1].Key == b.requests[0].Key || !strings.Contains(b.requests[1].Task, "lint failed") {
+		t.Fatalf("requests = %+v", b.requests)
+	}
+	b.end(jobs.Succeeded, repaired)
+	b.once(t)
+	if len(b.opened) != 1 || len(b.squashed) != 2 || !strings.HasPrefix(b.squashed[1], "agent/peephole/repair-7-1 start agenthead true\n") {
+		t.Errorf("opened %d, squashed %q", len(b.opened), b.squashed)
+	}
+	if _, known, err := b.database.RepairAt(t.Context(), shop, 9, "commit2"); err != nil || !known {
+		t.Errorf("the new commit is not recorded: %t, %v", known, err)
 	}
 }

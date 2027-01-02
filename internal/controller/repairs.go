@@ -29,7 +29,15 @@ func (c *Controller) lookAfterRepair(ctx context.Context, made conclusion) error
 		if index := slices.IndexFunc(made.decision.Reasons, overtaken(made.snapshot)); index >= 0 {
 			return c.options.Repairs.LeaveRepair(ctx, subject.Repository, subject.Number, subject.HeadSHA, made.decision.Reasons[index].Detail)
 		}
-		return nil
+		reasons := made.decision.Broken(made.snapshot)
+		if len(reasons) == 0 {
+			return nil
+		}
+		wanted, err := c.options.Repairs.RepairAgain(ctx, subject.Repository, subject.Number, subject.HeadSHA, reasons)
+		if wanted {
+			c.options.Logger.InfoContext(ctx, "another repair wanted", "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA, "reasons", len(reasons))
+		}
+		return err
 	}
 	if !c.repairs(subject.Repository) {
 		return nil

@@ -13,15 +13,16 @@ const workflowsPath = ".github/"
 
 // Broken says what a coding agent would have to repair before the change could
 // be merged: checks that failed, what a reviewer objects to, and a base branch
-// that has overtaken the change, which many bots leave until their next run. It is empty
-// while checks still run, for what a person has to decide anyway, for a change
-// that is a repair itself, and for one of workflows, which no agent may write.
+// that has overtaken the change, which many bots leave until their next run. It
+// is empty while checks still run, for what a person has to decide anyway, for
+// the repair of an update that is gone, and for a change of workflows, which
+// no agent may write.
 func (d Decision) Broken(snapshot facts.Snapshot) []string {
 	waits := func(reason Reason) bool {
 		return reason.Outcome == NeedsPerson || reason.Code == CheckPending
 	}
 	workflow := func(file string) bool { return strings.HasPrefix(file, workflowsPath) }
-	if snapshot.Repair != nil || !d.Carriable() || slices.ContainsFunc(d.Reasons, waits) || slices.ContainsFunc(snapshot.Files, workflow) {
+	if snapshot.Repair != nil && !snapshot.Repair.Current || !d.Carriable() || slices.ContainsFunc(d.Reasons, waits) || slices.ContainsFunc(snapshot.Files, workflow) {
 		return nil
 	}
 	var found []string

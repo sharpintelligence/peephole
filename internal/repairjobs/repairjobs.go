@@ -5,6 +5,7 @@
 package repairjobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -193,7 +194,7 @@ func (d *Desk) advance(ctx context.Context, order store.Repair, listed []jobs.Jo
 		d.results.Increment(gaveUp)
 		return false, d.Store.GiveUpRepair(ctx, order.ID, "it came to nothing for a week")
 	}
-	live, err := d.Reader.PullRequest(ctx, order.Order.Repository, order.Order.Number)
+	live, err := d.Reader.PullRequest(ctx, order.Order.Repository, cmp.Or(order.PullRequest, order.Order.Number))
 	if err != nil {
 		return false, err
 	}
@@ -297,7 +298,7 @@ func (d *Desk) propose(ctx context.Context, order store.Repair, job jobs.Job, he
 		return 0, "", uncompared(err)
 	}
 	if shared != bot.HeadSHA || head == bot.HeadSHA {
-		return 0, "", fmt.Errorf("%w: it does not add anything to the bot's commit", errUnusable)
+		return 0, "", fmt.Errorf("%w: it does not add anything to the commit it started from", errUnusable)
 	}
 	base, err := d.Reader.BranchHead(ctx, bot.Repository, bot.BaseBranch)
 	if err != nil {

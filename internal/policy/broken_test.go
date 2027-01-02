@@ -34,7 +34,8 @@ func TestWhatACodingAgentIsAskedToRepair(t *testing.T) {
 		"somebody else pushed":    {policy.Decision{Reasons: []policy.Reason{failed, {Code: policy.ForeignPush, Outcome: policy.NeedsPerson}}}, facts.Snapshot{}, nil},
 		"a conflict":              {policy.Decision{Reasons: []policy.Reason{failed, {Code: policy.MergeConflict, Outcome: policy.Hold}}}, facts.Snapshot{}, nil},
 		"a workflow":              {policy.Decision{Reasons: []policy.Reason{failed}}, facts.Snapshot{Files: []string{".github/workflows/ci.yml"}}, nil},
-		"a repair":                {policy.Decision{Reasons: []policy.Reason{failed}}, facts.Snapshot{Repair: &facts.Repair{}}, nil},
+		"a repair that fails":     {policy.Decision{Reasons: []policy.Reason{failed}}, facts.Snapshot{Repair: &facts.Repair{Current: true}}, []string{"this check failed: pytest"}},
+		"a repair of nothing":     {policy.Decision{Reasons: []policy.Reason{failed}}, facts.Snapshot{Repair: &facts.Repair{}}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -385,9 +385,12 @@ func TestSquashKeepsNothingBetweenTheParentAndTheFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	made, err := branches.Squash(t.Context(), "acme/shop", fixBranch, "base", "bothead", "Update web", false)
-	if err != nil || made != "commit1" {
-		t.Fatalf("made %q, %v", made, err)
+	made, err := branches.Squash(t.Context(), "acme/shop", "base", "bothead", "Update web")
+	if err != nil || made != "commit1" || len(git.writes) != 1 {
+		t.Fatalf("made %q, %v, %+v", made, err, git.writes)
+	}
+	if err := branches.Point(t.Context(), "acme/shop", fixBranch, made, false); err != nil {
+		t.Fatal(err)
 	}
 	if len(git.writes) != 2 {
 		t.Fatalf("writes = %+v", git.writes)
@@ -399,10 +402,11 @@ func TestSquashKeepsNothingBetweenTheParentAndTheFiles(t *testing.T) {
 	if git.writes[1].Payload["sha"] != "commit1" {
 		t.Errorf("branch = %v", git.writes[1])
 	}
-	for name, source := range map[string]string{"bot/branch": "bothead", fixBranch: "treeless"} {
-		if _, err := branches.Squash(t.Context(), "acme/shop", name, "base", source, "Update web", false); err == nil {
-			t.Errorf("wrote %s from %s", name, source)
-		}
+	if _, err := branches.Squash(t.Context(), "acme/shop", "base", "treeless", "Update web"); err == nil {
+		t.Error("made a commit without files")
+	}
+	if err := branches.Point(t.Context(), "acme/shop", "bot/branch", made, true); err == nil {
+		t.Error("moved a branch of the bot")
 	}
 	if len(git.writes) != 2 {
 		t.Errorf("a refused call wrote: %+v", git.writes[2:])

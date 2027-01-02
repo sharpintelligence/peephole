@@ -16,10 +16,12 @@ var ErrRepairEnded = errors.New("the repair has ended")
 
 // Repair is an order that no agent has settled yet. Attempts counts the jobs
 // that came to nothing. PullRequest is 0 unless an earlier repair was proposed
-// and needs another: the order then starts at the commit that it has.
+// and needs another: the order then starts at the commit that it has. Pushing is the
+// commit that was last about to take its place.
 type Repair struct {
 	ID          int64
 	PullRequest int
+	Pushing     string
 	Order       repair.Order
 	Attempts    int
 	WantedAt    time.Time
@@ -91,13 +93,13 @@ func (s *Store) WantRepair(ctx context.Context, order repair.Order) (bool, error
 
 // WantedRepairs lists the orders that are not settled, the oldest first.
 func (s *Store) WantedRepairs(ctx context.Context) ([]Repair, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, coalesce(pull_request, 0), repository, number, CASE WHEN pull_request IS NULL THEN head_sha ELSE commit_sha END, base_branch, title, reasons, attempts, wanted_at FROM repairs WHERE state = 'wanted' ORDER BY id`)
+	rows, err := s.pool.Query(ctx, `SELECT id, coalesce(pull_request, 0), pushing_sha, repository, number, CASE WHEN pull_request IS NULL THEN head_sha ELSE commit_sha END, base_branch, title, reasons, attempts, wanted_at FROM repairs WHERE state = 'wanted' ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list repairs: %w", err)
 	}
 	wanted, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (found Repair, err error) {
 		order := &found.Order
-		err = row.Scan(&found.ID, &found.PullRequest, &order.Repository, &order.Number, &order.HeadSHA, &order.BaseBranch, &order.Title, &order.Reasons, &found.Attempts, &found.WantedAt)
+		err = row.Scan(&found.ID, &found.PullRequest, &found.Pushing, &order.Repository, &order.Number, &order.HeadSHA, &order.BaseBranch, &order.Title, &order.Reasons, &found.Attempts, &found.WantedAt)
 		return found, err
 	})
 	if err != nil {
@@ -112,7 +114,7 @@ func (s *Store) RepairAgain(ctx context.Context, repository string, pullRequest 
 	wanted := false
 	err := s.write(ctx, func(transaction pgx.Tx) error {
 		tag, err := transaction.Exec(ctx, `
-			UPDATE repairs SET state = 'wanted', rounds = rounds + 1, reasons = $4, wanted_at = clock_timestamp(), ended_at = NULL
+			UPDATE repairs SET state = 'wanted', rounds = rounds + 1, failures = 0, reasons = $4, wanted_at = clock_timestamp(), ended_at = NULL
 			WHERE repository = $1 AND pull_request = $2 AND commit_sha = $3 AND state = 'proposed' AND rounds < $5`, repository, pullRequest, commitSHA, reasons, maxRounds)
 		wanted = tag.RowsAffected() == 1
 		return err
@@ -132,10 +134,10 @@ const enough = `CASE WHEN pull_request IS NULL THEN 'given-up' ELSE 'proposed' E
 func (s *Store) RepairFailed(ctx context.Context, id int64, attempt int, detail string, limit int) (gaveUp bool, err error) {
 	err = s.write(ctx, func(transaction pgx.Tx) error {
 		err := transaction.QueryRow(ctx, `
-			UPDATE repairs SET attempts = attempts + 1, detail = $3,
-				state = CASE WHEN attempts + 1 >= $4 * (rounds + 1) THEN `+enough+` ELSE state END,
-				rounds = CASE WHEN attempts + 1 >= $4 * (rounds + 1) THEN $5 ELSE rounds END,
-				ended_at = CASE WHEN attempts + 1 >= $4 * (rounds + 1) THEN clock_timestamp() END
+			UPDATE repairs SET attempts = attempts + 1, failures = failures + 1, detail = $3,
+				state = CASE WHEN failures + 1 >= $4 THEN `+enough+` ELSE state END,
+				rounds = CASE WHEN failures + 1 >= $4 THEN $5 ELSE rounds END,
+				ended_at = CASE WHEN failures + 1 >= $4 THEN clock_timestamp() END
 			WHERE id = $1 AND state = 'wanted' AND attempts = $2 RETURNING state <> 'wanted'`, id, attempt, detail, limit, maxRounds).Scan(&gaveUp)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrRepairEnded
@@ -148,9 +150,25 @@ func (s *Store) RepairFailed(ctx context.Context, id int64, attempt int, detail 
 	return gaveUp, nil
 }
 
-// OutdateRepair ends a repair that nobody needs any more.
+// OutdateRepair ends a repair that nobody needs any more. One that has a pull
+// request keeps it, until the bot's is closed, and gets no other job.
 func (s *Store) OutdateRepair(ctx context.Context, id int64, detail string) error {
-	return s.endRepair(ctx, id, `state = 'outdated', detail = $2`, detail)
+	return s.endRepair(ctx, id, `state = CASE WHEN pull_request IS NULL THEN 'outdated' ELSE 'proposed' END, rounds = $3, detail = $2`, detail, maxRounds)
+}
+
+// RepairPushing records a commit before the branch of the repair gets it.
+func (s *Store) RepairPushing(ctx context.Context, id int64, commitSHA string) error {
+	err := s.write(ctx, func(transaction pgx.Tx) error {
+		tag, err := transaction.Exec(ctx, `UPDATE repairs SET pushing_sha = $2 WHERE id = $1 AND state = 'wanted'`, id, commitSHA)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrRepairEnded
+		}
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("record commit of repair %d: %w", id, err)
+	}
+	return nil
 }
 
 // GiveUpRepair ends a repair that an agent says cannot be done.
@@ -160,7 +178,7 @@ func (s *Store) GiveUpRepair(ctx context.Context, id int64, detail string) error
 
 // RepairProposed records the pull request with the repaired update.
 func (s *Store) RepairProposed(ctx context.Context, id int64, pullRequest int, commitSHA, summary string) error {
-	return s.endRepair(ctx, id, `state = 'proposed', detail = $2, attempts = attempts + 1, pull_request = $3, commit_sha = $4`, summary, pullRequest, commitSHA)
+	return s.endRepair(ctx, id, `state = 'proposed', detail = $2, attempts = attempts + 1, pull_request = $3, commit_sha = $4, pushing_sha = ''`, summary, pullRequest, commitSHA)
 }
 
 func (s *Store) endRepair(ctx context.Context, id int64, change string, values ...any) error {

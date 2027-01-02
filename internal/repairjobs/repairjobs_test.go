@@ -43,7 +43,7 @@ type bench struct {
 	compareFail error
 	startFail   error
 	now         time.Time
-	added       github.Comparison
+	shared      string
 
 	pulls    []github.ProposedPull
 	squashed []string
@@ -81,6 +81,9 @@ func (b *bench) PullRequest(context.Context, string, int) (github.PullRequest, e
 }
 
 func (b *bench) BranchHead(_ context.Context, _, branch string) (string, error) {
+	if branch == "main" {
+		return "basehead", nil
+	}
 	if !b.pushed || !strings.HasPrefix(branch, "agent/jobs/") {
 		return "", github.ErrNotFound
 	}
@@ -88,10 +91,14 @@ func (b *bench) BranchHead(_ context.Context, _, branch string) (string, error) 
 }
 
 func (b *bench) Compare(_ context.Context, _, base, _ string) (github.Comparison, error) {
-	if base == "main" {
-		return b.whole, nil
+	if base != "basehead" {
+		return github.Comparison{}, errors.New("compared with something else than the base branch")
 	}
-	return b.added, b.compareFail
+	return b.whole, b.compareFail
+}
+
+func (b *bench) MergeBase(context.Context, string, string, string) (string, error) {
+	return b.shared, nil
 }
 
 func (b *bench) Head(context.Context, string, string) (github.BranchHead, bool, error) {
@@ -124,9 +131,9 @@ func newBench(t *testing.T) *bench {
 	t.Helper()
 	b := &bench{
 		database: storetest.Open(t), pushed: true, head: "agenthead", now: time.Now(),
-		whole: github.Comparison{MergeBase: "start"},
-		live:  github.PullRequest{Open: true, HeadSHA: botHead, BaseBranch: "main"},
-		added: github.Comparison{MergeBase: botHead, Files: []change.File{{Path: "shop.py"}}},
+		whole:  github.Comparison{MergeBase: "start"},
+		live:   github.PullRequest{Open: true, HeadSHA: botHead, BaseBranch: "main"},
+		shared: botHead,
 	}
 	order := repair.Order{Repository: shop, Number: 7, Title: "Update web to 2", HeadSHA: botHead, BaseBranch: "main", Reasons: []string{"the check `pytest` failed"}}
 	if _, err := b.database.WantRepair(t.Context(), order); err != nil {
@@ -190,13 +197,16 @@ func TestAFailedJobIsTriedAgainAFewTimes(t *testing.T) {
 	t.Parallel()
 
 	for name, spoil := range map[string]func(*bench){
-		"the job failed":        func(b *bench) { b.end(jobs.Failed, "") },
-		"no proper result":      func(b *bench) { b.end(jobs.Succeeded, `"done"`) },
-		"nothing was pushed":    func(b *bench) { b.pushed = false; b.end(jobs.Succeeded, repaired) },
-		"nothing was added":     func(b *bench) { b.added.Files = nil; b.end(jobs.Succeeded, repaired) },
+		"the job failed":     func(b *bench) { b.end(jobs.Failed, "") },
+		"no proper result":   func(b *bench) { b.end(jobs.Succeeded, `"done"`) },
+		"nothing was pushed": func(b *bench) { b.pushed = false; b.end(jobs.Succeeded, repaired) },
+		"nothing was added": func(b *bench) {
+			b.head = botHead
+			b.end(jobs.Succeeded, strings.Replace(repaired, "agenthead", botHead, 1))
+		},
 		"somebody else pushed":  func(b *bench) { b.head = "foreign"; b.end(jobs.Succeeded, repaired) },
 		"no full comparison":    func(b *bench) { b.compareFail = github.ErrIncomplete; b.end(jobs.Succeeded, repaired) },
-		"the update is missing": func(b *bench) { b.added.MergeBase = "start"; b.end(jobs.Succeeded, repaired) },
+		"the update is missing": func(b *bench) { b.shared = "start"; b.end(jobs.Succeeded, repaired) },
 		"a workflow changed": func(b *bench) {
 			b.whole.Files = []change.File{{Path: "ci.yml", Previous: ".github/workflows/ci.yml"}}
 			b.end(jobs.Succeeded, repaired)
@@ -347,5 +357,25 @@ func TestAnOrderThatIsRefusedHoldsUpNoOther(t *testing.T) {
 	b.once(t)
 	if b.wanted(t) != 2 {
 		t.Errorf("%d wanted", b.wanted(t))
+	}
+}
+
+func TestNoMoreJobsRunThanAllowed(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.once(t)
+	order := repair.Order{Repository: "acme/other", Number: 3, Title: "Update cli", HeadSHA: botHead, BaseBranch: "main", Reasons: []string{"lint failed"}}
+	if _, err := b.database.WantRepair(t.Context(), order); err != nil {
+		t.Fatal(err)
+	}
+	b.end(jobs.Failed, "")
+	b.once(t)
+	if len(b.requests) != 2 || b.requests[1].Repository != "acme/other" {
+		t.Fatalf("requests = %+v", b.requests)
+	}
+	b.once(t)
+	if len(b.requests) != 2 {
+		t.Errorf("another job started while one ran: %+v", b.requests[2])
 	}
 }

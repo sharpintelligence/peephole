@@ -30,6 +30,7 @@ const (
 	defaultTick   = time.Minute
 	leaseName     = "repair-jobs"
 	leaseDuration = 10 * time.Minute
+	keyPrefix     = "repair-"
 	maxFiles      = 100
 	maxAge        = 7 * 24 * time.Hour
 	leftoverMark  = "**peephole closed this repair.**"
@@ -67,6 +68,7 @@ type Jobs interface {
 type Reader interface {
 	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
 	BranchHead(ctx context.Context, repository, branch string) (string, error)
+	MergeBase(ctx context.Context, repository, base, head string) (string, error)
 	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
 }
 
@@ -148,7 +150,12 @@ func (d *Desk) Once(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	working := 0
+	free := d.AtOnce
+	for _, job := range listed {
+		if strings.HasPrefix(job.Key, keyPrefix) && !job.State.Ended() {
+			free--
+		}
+	}
 	for _, order := range wanted {
 		if !slices.ContainsFunc(d.Repositories, func(name string) bool { return strings.EqualFold(name, order.Order.Repository) }) {
 			continue
@@ -156,16 +163,16 @@ func (d *Desk) Once(ctx context.Context) error {
 		if _, held, err := d.Store.Acquire(ctx, leaseName, d.Owner, leaseDuration); err != nil || !held {
 			return err
 		}
-		occupies := false
+		started := false
 		err := guard.Call(ctx, d.Logger, fmt.Sprintf("repair %d", order.ID), func() (err error) {
-			occupies, err = d.advance(ctx, order, listed, working < d.AtOnce)
+			started, err = d.advance(ctx, order, listed, free > 0)
 			return err
 		})
 		if err != nil {
 			d.Logger.WarnContext(ctx, "repair not moved on", append(described(order), "error", err)...)
 		}
-		if occupies {
-			working++
+		if started {
+			free--
 		}
 	}
 	return nil
@@ -175,11 +182,11 @@ func described(order store.Repair) []any {
 	return []any{"repair", order.ID, "repository", order.Order.Repository, "number", order.Order.Number, "head", order.Order.HeadSHA}
 }
 
-// advance reports whether a job works on the order. With mayStart it starts
-// one where there is none. An order that gets nowhere for long, such as one
+// advance moves one order on and reports whether it started a job for it, which
+// it does only with mayStart. An order that gets nowhere for long, such as one
 // that the service or GitHub keeps refusing, is given up.
-func (d *Desk) advance(ctx context.Context, order store.Repair, listed []jobs.Job, mayStart bool) (occupies bool, err error) {
-	key := fmt.Sprintf("repair-%d-%d", order.ID, order.Attempts)
+func (d *Desk) advance(ctx context.Context, order store.Repair, listed []jobs.Job, mayStart bool) (started bool, err error) {
+	key := fmt.Sprintf("%s%d-%d", keyPrefix, order.ID, order.Attempts)
 	index := slices.IndexFunc(listed, func(job jobs.Job) bool { return job.Key == key })
 	running := index >= 0 && !listed[index].State.Ended()
 	if !running && d.Now().Sub(order.WantedAt) > maxAge {
@@ -188,19 +195,19 @@ func (d *Desk) advance(ctx context.Context, order store.Repair, listed []jobs.Jo
 	}
 	live, err := d.Reader.PullRequest(ctx, order.Order.Repository, order.Order.Number)
 	if err != nil {
-		return running, err
+		return false, err
 	}
 	if !live.Open || live.HeadSHA != order.Order.HeadSHA || live.BaseBranch != order.Order.BaseBranch {
 		if running {
 			if err := d.Jobs.Cancel(ctx, listed[index].ID); err != nil {
-				return true, err
+				return false, err
 			}
 		}
 		d.results.Increment(outdated)
 		return false, d.Store.OutdateRepair(ctx, order.ID, "the pull request was closed or moved on")
 	}
 	if running {
-		return true, nil
+		return false, nil
 	}
 	if index < 0 {
 		if !mayStart {
@@ -285,14 +292,18 @@ func (d *Desk) propose(ctx context.Context, order store.Repair, job jobs.Job, he
 	if pushed != head {
 		return 0, "", fmt.Errorf("%w: its branch is at another commit than the one it named", errUnusable)
 	}
-	added, err := d.Reader.Compare(ctx, bot.Repository, bot.HeadSHA, head)
+	shared, err := d.Reader.MergeBase(ctx, bot.Repository, bot.HeadSHA, head)
 	if err != nil {
 		return 0, "", uncompared(err)
 	}
-	if added.MergeBase != bot.HeadSHA || len(added.Files) == 0 {
+	if shared != bot.HeadSHA || head == bot.HeadSHA {
 		return 0, "", fmt.Errorf("%w: it does not add anything to the bot's commit", errUnusable)
 	}
-	whole, err := d.Reader.Compare(ctx, bot.Repository, bot.BaseBranch, head)
+	base, err := d.Reader.BranchHead(ctx, bot.Repository, bot.BaseBranch)
+	if err != nil {
+		return 0, "", err
+	}
+	whole, err := d.Reader.Compare(ctx, bot.Repository, base, head)
 	if err != nil {
 		return 0, "", uncompared(err)
 	}

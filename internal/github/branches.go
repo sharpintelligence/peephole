@@ -186,7 +186,10 @@ func (b Branches) Push(ctx context.Context, repository, branch, parent string, f
 	if err != nil {
 		return "", err
 	}
-	return made, b.Point(ctx, repository, branch, made, replace)
+	if err := b.Point(ctx, repository, branch, made, replace); err != nil {
+		return "", err
+	}
+	return made, nil
 }
 
 // Squash makes one commit on top of parent with the files that the commit

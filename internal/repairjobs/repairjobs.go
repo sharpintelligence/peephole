@@ -162,7 +162,8 @@ func (d *Desk) Once(ctx context.Context) error {
 		if slices.ContainsFunc(wanted, func(order store.Repair) bool { return keyOf(order) == job.Key }) {
 			free--
 		} else if err := d.Jobs.Cancel(ctx, job.ID); err != nil {
-			return err
+			free--
+			d.Logger.WarnContext(ctx, "job that nobody waits for not cancelled", "job", job.ID, "error", err)
 		}
 	}
 	for _, order := range wanted {

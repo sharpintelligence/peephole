@@ -176,7 +176,7 @@ func TestABrokenUpdateBecomesAPullRequestOfPeephole(t *testing.T) {
 	if len(b.requests) != 1 {
 		t.Fatalf("%d jobs", len(b.requests))
 	}
-	if request := b.requests[0]; request.Access != jobs.Repository || request.Repository != shop || request.TimeLimitSeconds != 3600 || !strings.Contains(request.Task, botHead) {
+	if request := b.requests[0]; request.Access != jobs.Repository || request.Repository != shop || request.Commit != botHead || request.TimeLimitSeconds != 3600 || !strings.Contains(request.Task, botHead) {
 		t.Errorf("request = %+v", request)
 	}
 	b.end(jobs.Succeeded, repaired)

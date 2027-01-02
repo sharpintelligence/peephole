@@ -52,12 +52,13 @@ const (
 func (s State) Ended() bool { return s == Succeeded || s == Failed || s == Cancelled }
 
 // Request describes a job. The service starts one job for each Key, however
-// often it is asked.
+// often it is asked. A job with a Repository starts at its Commit, which it needs.
 type Request struct {
 	Key              string          `json:"key"`
 	Title            string          `json:"title"`
 	Access           string          `json:"access"`
 	Repository       string          `json:"repository,omitempty"`
+	Commit           string          `json:"commit,omitempty"`
 	Agent            string          `json:"agent"`
 	Task             string          `json:"task"`
 	TimeLimitSeconds int             `json:"time_limit_seconds"`

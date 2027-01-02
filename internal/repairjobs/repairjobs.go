@@ -229,7 +229,7 @@ func (d *Desk) start(ctx context.Context, order store.Repair, key string) (bool,
 		return false, err
 	}
 	job, err := d.Jobs.Start(ctx, jobs.Request{
-		Key: key, Title: fmt.Sprintf("Repair #%d", order.Order.Number), Access: jobs.Repository, Repository: order.Order.Repository, Agent: d.Agent,
+		Key: key, Title: fmt.Sprintf("Repair #%d", order.Order.Number), Access: jobs.Repository, Repository: order.Order.Repository, Commit: order.Order.HeadSHA, Agent: d.Agent,
 		Task: task, TimeLimitSeconds: int(d.TimeLimit.Seconds()), ResultSchema: repair.Schema(),
 	})
 	if errors.Is(err, jobs.ErrBusy) {

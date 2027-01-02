@@ -1,0 +1,272 @@
+package repairjobs_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/jobs"
+	"github.com/sharpintelligence/peephole/internal/metrics"
+	"github.com/sharpintelligence/peephole/internal/repair"
+	"github.com/sharpintelligence/peephole/internal/repairjobs"
+	"github.com/sharpintelligence/peephole/internal/store"
+	"github.com/sharpintelligence/peephole/internal/store/storetest"
+)
+
+const (
+	shop     = "acme/shop"
+	botHead  = "0123456789abcdef0123456789abcdef01234567"
+	repaired = `{"repaired": true, "summary": "Renamed the call."}`
+)
+
+// bench is a repository with one broken update, and a job service.
+type bench struct {
+	database *store.Store
+	desk     *repairjobs.Desk
+
+	requests  []jobs.Request
+	jobs      []jobs.Job
+	cancelled []string
+	busy      bool
+
+	live   github.PullRequest
+	pushed bool
+	added  github.Comparison
+
+	pulls    []github.ProposedPull
+	squashed []string
+	opened   []string
+	openFail error
+}
+
+func (b *bench) List(context.Context) ([]jobs.Job, error) { return b.jobs, nil }
+
+func (b *bench) Get(_ context.Context, id string) (jobs.Job, error) {
+	index, err := strconv.Atoi(id)
+	return b.jobs[index], err
+}
+
+func (b *bench) Start(_ context.Context, request jobs.Request) (jobs.Job, error) {
+	if b.busy {
+		return jobs.Job{}, jobs.ErrBusy
+	}
+	job := jobs.Job{ID: strconv.Itoa(len(b.jobs)), Key: request.Key, State: "queued"}
+	b.jobs, b.requests = append(b.jobs, job), append(b.requests, request)
+	return job, nil
+}
+
+func (b *bench) Cancel(_ context.Context, id string) error {
+	b.cancelled = append(b.cancelled, id)
+	return nil
+}
+
+func (b *bench) PullRequest(context.Context, string, int) (github.PullRequest, error) {
+	return b.live, nil
+}
+
+func (b *bench) BranchHead(_ context.Context, _, branch string) (string, error) {
+	if !b.pushed || !strings.HasPrefix(branch, "agent/jobs/") {
+		return "", github.ErrNotFound
+	}
+	return "agenthead", nil
+}
+
+func (b *bench) Compare(_ context.Context, _, base, _ string) (github.Comparison, error) {
+	if base == "main" {
+		return github.Comparison{MergeBase: "start"}, nil
+	}
+	return b.added, nil
+}
+
+func (b *bench) Head(context.Context, string, string) (github.BranchHead, bool, error) {
+	return github.BranchHead{}, len(b.squashed) > 0, nil
+}
+
+func (b *bench) Pulls(context.Context, string, string) ([]github.ProposedPull, error) {
+	return b.pulls, nil
+}
+
+func (b *bench) Squash(_ context.Context, _, branch, parent, source, message string, replace bool) (string, error) {
+	b.squashed = append(b.squashed, strings.Join([]string{branch, parent, source, strconv.FormatBool(replace)}, " ")+"\n"+message)
+	return "commit" + strconv.Itoa(len(b.squashed)), nil
+}
+
+func (b *bench) Open(_ context.Context, _, branch, base, title, body string) (github.ProposedPull, error) {
+	if b.openFail != nil {
+		return github.ProposedPull{}, b.openFail
+	}
+	b.opened = append(b.opened, branch+" "+base+" "+title+"\n"+body)
+	return github.ProposedPull{Number: 9, Open: true}, nil
+}
+
+func newBench(t *testing.T) *bench {
+	t.Helper()
+	b := &bench{
+		database: storetest.Open(t), pushed: true,
+		live:  github.PullRequest{Open: true, HeadSHA: botHead, BaseBranch: "main"},
+		added: github.Comparison{MergeBase: botHead, Files: []change.File{{Path: "shop.py"}}},
+	}
+	order := repair.Order{Repository: shop, Number: 7, Title: "Update web to 2", HeadSHA: botHead, BaseBranch: "main", Reasons: []string{"the check `pytest` failed"}}
+	if _, err := b.database.WantRepair(t.Context(), order); err != nil {
+		t.Fatal(err)
+	}
+	b.desk = repairjobs.New(repairjobs.Options{
+		Store: b.database, Jobs: b, Reader: b, Branches: b, Prefix: "agent/peephole/", Agent: "pi", TimeLimit: 3600e9, AtOnce: 1, Owner: "test",
+		Logger: slog.New(slog.DiscardHandler), Metrics: &metrics.Registry{},
+	})
+	return b
+}
+
+func (b *bench) once(t *testing.T) {
+	t.Helper()
+	if err := b.desk.Once(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (b *bench) end(state jobs.State, result string) {
+	last := &b.jobs[len(b.jobs)-1]
+	last.State, last.Result = state, []byte(result)
+}
+
+func (b *bench) wanted(t *testing.T) int {
+	t.Helper()
+	wanted, err := b.database.WantedRepairs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(wanted)
+}
+
+func TestABrokenUpdateBecomesAPullRequestOfPeephole(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.once(t)
+	b.once(t)
+	if len(b.requests) != 1 {
+		t.Fatalf("%d jobs", len(b.requests))
+	}
+	if request := b.requests[0]; request.Access != jobs.Repository || request.Repository != shop || request.TimeLimitSeconds != 3600 || !strings.Contains(request.Task, botHead) {
+		t.Errorf("request = %+v", request)
+	}
+	b.end(jobs.Succeeded, repaired)
+	b.once(t)
+	if len(b.squashed) != 1 || b.squashed[0] != "agent/peephole/repair-7-0123456789ab start agenthead false\nUpdate web to 2\n\nRenamed the call.\n\nCarries and repairs #7." {
+		t.Fatalf("squashed = %q", b.squashed)
+	}
+	if len(b.opened) != 1 || !strings.HasPrefix(b.opened[0], "agent/peephole/repair-7-0123456789ab main Update web to 2\nThis is #7 ") || !strings.Contains(b.opened[0], "`the check 'pytest' failed`") {
+		t.Errorf("opened = %q", b.opened)
+	}
+	found, known, err := b.database.RepairAt(t.Context(), shop, 9, "commit1")
+	if err != nil || !known || found.Carried != 7 || found.CarriedSHA != botHead || b.wanted(t) != 0 {
+		t.Errorf("%+v, %t, %v", found, known, err)
+	}
+}
+
+func TestAFailedJobIsTriedAgainAFewTimes(t *testing.T) {
+	t.Parallel()
+
+	for name, spoil := range map[string]func(*bench){
+		"the job failed":        func(b *bench) { b.end(jobs.Failed, "") },
+		"no proper result":      func(b *bench) { b.end(jobs.Succeeded, `"done"`) },
+		"nothing was pushed":    func(b *bench) { b.pushed = false; b.end(jobs.Succeeded, repaired) },
+		"nothing was added":     func(b *bench) { b.added.Files = nil; b.end(jobs.Succeeded, repaired) },
+		"the update is missing": func(b *bench) { b.added.MergeBase = "start"; b.end(jobs.Succeeded, repaired) },
+		"a workflow changed": func(b *bench) {
+			b.added.Files = []change.File{{Path: "ci.yml", Previous: ".github/workflows/ci.yml"}}
+			b.end(jobs.Succeeded, repaired)
+		},
+		"too much changed": func(b *bench) {
+			b.added.Files = make([]change.File, 101)
+			b.end(jobs.Succeeded, repaired)
+		},
+		"a person closed it": func(b *bench) { b.pulls = []github.ProposedPull{{Number: 8}}; b.end(jobs.Succeeded, repaired) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			b := newBench(t)
+			for range repairjobs.MaxAttempts {
+				b.once(t)
+				spoil(b)
+				b.once(t)
+			}
+			b.once(t)
+			if len(b.requests) != repairjobs.MaxAttempts || b.wanted(t) != 0 || len(b.squashed)+len(b.opened) != 0 {
+				t.Errorf("%d jobs, %d wanted, wrote %q", len(b.requests), b.wanted(t), b.squashed)
+			}
+		})
+	}
+}
+
+func TestAnAgentThatGivesUpIsBelieved(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.once(t)
+	b.end(jobs.Succeeded, `{"repaired": false, "summary": "It needs Python 4."}`)
+	b.once(t)
+	b.once(t)
+	if len(b.requests) != 1 || b.wanted(t) != 0 {
+		t.Errorf("%d jobs, %d wanted", len(b.requests), b.wanted(t))
+	}
+}
+
+func TestARepairThatNobodyNeedsEnds(t *testing.T) {
+	t.Parallel()
+
+	for name, move := range map[string]func(*github.PullRequest){
+		"closed":       func(live *github.PullRequest) { live.Open = false },
+		"a new commit": func(live *github.PullRequest) { live.HeadSHA = "other" },
+		"a new base":   func(live *github.PullRequest) { live.BaseBranch = "next" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			b := newBench(t)
+			b.once(t)
+			move(&b.live)
+			b.once(t)
+			if len(b.cancelled) != 1 || b.wanted(t) != 0 {
+				t.Errorf("cancelled %v, %d wanted", b.cancelled, b.wanted(t))
+			}
+		})
+	}
+}
+
+func TestAFailureToWriteKeepsTheWork(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.once(t)
+	b.end(jobs.Succeeded, repaired)
+	b.openFail = errors.New("GitHub is away")
+	b.once(t)
+	if b.wanted(t) != 1 {
+		t.Fatal("the order was settled")
+	}
+	b.openFail = nil
+	b.once(t)
+	if len(b.requests) != 1 || len(b.opened) != 1 || !strings.Contains(b.squashed[1], " true\n") || b.wanted(t) != 0 {
+		t.Errorf("%d jobs, opened %d, %q", len(b.requests), len(b.opened), b.squashed)
+	}
+}
+
+func TestABusyServiceIsWaitedFor(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.busy = true
+	b.once(t)
+	b.busy = false
+	b.once(t)
+	if len(b.requests) != 1 {
+		t.Errorf("%d jobs", len(b.requests))
+	}
+}

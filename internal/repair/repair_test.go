@@ -78,19 +78,20 @@ func TestResults(t *testing.T) {
 		result, summary string
 		gaveUp          bool
 	}{
-		"repaired":      {`{"repaired": true, "summary": "Renamed\nthe call."}`, "Renamed the call.", false},
+		"repaired":      {`{"repaired": true, "commit": "abc", "summary": "Renamed\nthe call."}`, "Renamed the call.", false},
+		"no commit":     {`{"repaired": true, "summary": "Done."}`, "", false},
 		"gave up":       {`{"repaired": false, "summary": "It needs Python 4."}`, "", true},
 		"no answer":     {`{"summary": "Done."}`, "", false},
-		"no summary":    {`{"repaired": true, "summary": " "}`, "", false},
-		"more":          {`{"repaired": true, "summary": "Done.", "merge": true}`, "", false},
+		"no summary":    {`{"repaired": true, "commit": "abc", "summary": " "}`, "", false},
+		"more":          {`{"repaired": true, "commit": "abc", "summary": "Done.", "merge": true}`, "", false},
 		"not an object": {`"done"`, "", false},
 		"nothing":       {``, "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			summary, err := repair.Read([]byte(test.result))
-			if summary != test.summary || (err == nil) != (test.summary != "") || errors.Is(err, repair.ErrNotRepaired) != test.gaveUp {
+			commit, summary, err := repair.Read([]byte(test.result))
+			if (commit == "abc") != (err == nil) || summary != test.summary || (err == nil) != (test.summary != "") || errors.Is(err, repair.ErrNotRepaired) != test.gaveUp {
 				t.Errorf("%q, %v", summary, err)
 			}
 		})

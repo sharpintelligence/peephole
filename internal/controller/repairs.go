@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/repair"
@@ -12,7 +13,7 @@ import (
 
 // isRepair reports whether peephole made the head of a listed pull request.
 func (c *Controller) isRepair(ctx context.Context, repository string, listed github.PullRequest) (bool, error) {
-	if c.options.Repairs == nil || c.options.Policy.IsBot(listed.Author.ID) || !strings.EqualFold(listed.HeadRepository, repository) {
+	if !c.repairs(repository) || c.options.Policy.IsBot(listed.Author.ID) || !strings.EqualFold(listed.HeadRepository, repository) {
 		return false, nil
 	}
 	_, known, err := c.options.Repairs.RepairAt(ctx, repository, listed.Number, listed.HeadSHA)
@@ -21,16 +22,16 @@ func (c *Controller) isRepair(ctx context.Context, repository string, listed git
 
 // lookAfterRepair has an agent asked for what the decision says is broken. No
 // bot brings a repair up to date, so one that the base branch has overtaken is
-// left, and the bot's next commit is repaired instead.
+// left, and the update is repaired anew.
 func (c *Controller) lookAfterRepair(ctx context.Context, made conclusion) error {
 	subject := made.decision.Subject
 	if made.snapshot.Repair != nil {
-		if index := slices.IndexFunc(made.decision.Reasons, overtaken); index >= 0 {
+		if index := slices.IndexFunc(made.decision.Reasons, overtaken(made.snapshot)); index >= 0 {
 			return c.options.Repairs.LeaveRepair(ctx, subject.Repository, subject.Number, subject.HeadSHA, made.decision.Reasons[index].Detail)
 		}
 		return nil
 	}
-	if c.options.Repairs == nil || !slices.ContainsFunc(c.options.RepairRepositories, func(name string) bool { return strings.EqualFold(name, subject.Repository) }) {
+	if !c.repairs(subject.Repository) {
 		return nil
 	}
 	reasons := made.decision.Broken(made.snapshot)
@@ -46,6 +47,14 @@ func (c *Controller) lookAfterRepair(ctx context.Context, made conclusion) error
 	return err
 }
 
-func overtaken(reason policy.Reason) bool {
-	return reason.Code == policy.MergeConflict || reason.Code == policy.BaseChanged
+// overtaken tells a conflict from a pull request that GitHub has not looked at yet.
+func overtaken(snapshot facts.Snapshot) func(policy.Reason) bool {
+	conflicts := snapshot.Mergeable != nil && !*snapshot.Mergeable
+	return func(reason policy.Reason) bool {
+		return reason.Code == policy.BaseChanged || reason.Code == policy.MergeConflict && conflicts
+	}
+}
+
+func (c *Controller) repairs(repository string) bool {
+	return c.options.Repairs != nil && slices.ContainsFunc(c.options.RepairRepositories, func(name string) bool { return strings.EqualFold(name, repository) })
 }

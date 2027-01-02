@@ -3,6 +3,7 @@ package store_test
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/repair"
@@ -126,7 +127,7 @@ func TestAProposedRepairOutlivesARebaseButNotANewVersion(t *testing.T) {
 	propose(9, "first")
 	want("two", "Update web to 2", false)
 	want("three", "Update web to 3", true)
-	if found := standing(); len(found) != 1 || found[0].Leftover != "" || found[0].PullRequest != 9 || found[0].CarriedSHA != "one" {
+	if found := standing(); len(found) != 1 || found[0].Leftover != "" || found[0].PullRequest != 9 {
 		t.Fatalf("standing = %+v", found)
 	}
 	propose(10, "second")
@@ -146,5 +147,39 @@ func TestAProposedRepairOutlivesARebaseButNotANewVersion(t *testing.T) {
 	if _, known, err := database.RepairAt(t.Context(), repository, 10, "second"); err != nil || known {
 		t.Errorf("a leftover counts: %t, %v", known, err)
 	}
-	want("four", "Update web to 3", true)
+	want("three", "Update web to 3", true)
+}
+
+func TestAnUpdateThatCannotBeRepairedRests(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	if _, err := database.WantRepair(t.Context(), brokenUpdate("one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.GiveUpRepair(t.Context(), onlyRepair(t, database).ID, "impossible"); err != nil {
+		t.Fatal(err)
+	}
+	if wanted, err := database.WantRepair(t.Context(), brokenUpdate("rebased")); err != nil || wanted {
+		t.Errorf("wanted again: %t, %v", wanted, err)
+	}
+}
+
+func TestAnUpdateThatKeepsMovingIsNotRepairedForever(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	made := 0
+	for index := range 12 {
+		wanted, err := database.WantRepair(t.Context(), brokenUpdate(strconv.Itoa(index)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wanted {
+			made++
+		}
+	}
+	if made != 5 {
+		t.Errorf("%d orders", made)
+	}
 }

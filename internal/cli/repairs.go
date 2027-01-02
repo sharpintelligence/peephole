@@ -33,6 +33,6 @@ func repairDesk(settings *config.Config, database *store.Store, gitHub *github.C
 	agents, service := settings.Fixes.Agents, settings.Reviews.Jobs
 	return repairjobs.New(repairjobs.Options{
 		Store: database, Jobs: jobs.NewClient(service.URL, service.TokenFile), Reader: gitHub, Branches: branches, Prefix: settings.Fixes.BranchPrefix,
-		Agent: agents.Agent, TimeLimit: time.Duration(*agents.TimeLimit), AtOnce: *agents.AtOnce, Owner: owner, Logger: logger, Metrics: registry,
+		Repositories: agents.Repositories, Agent: agents.Agent, TimeLimit: time.Duration(*agents.TimeLimit), AtOnce: *agents.AtOnce, Owner: owner, Logger: logger, Metrics: registry,
 	}), nil
 }

@@ -15,11 +15,12 @@ CREATE TABLE repairs (
     pull_request integer,
     wanted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     ended_at timestamptz,
-    UNIQUE (repository, number, head_sha),
     CHECK ((state = 'wanted') = (ended_at IS NULL)),
     CHECK ((state IN ('proposed', 'leftover', 'closed')) = (pull_request IS NOT NULL)),
     CHECK ((commit_sha <> '') = (pull_request IS NOT NULL))
 );
 
+CREATE UNIQUE INDEX repairs_by_head ON repairs (repository, number, head_sha) WHERE state NOT IN ('leftover', 'closed');
+CREATE INDEX repairs_by_update ON repairs (repository, number, title);
 CREATE INDEX repairs_wanted ON repairs (id) WHERE state = 'wanted';
 CREATE INDEX repairs_standing ON repairs (repository, number) WHERE state IN ('proposed', 'leftover');

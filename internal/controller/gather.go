@@ -218,6 +218,8 @@ func describePull(repository string, pull github.PullRequest) facts.Snapshot {
 }
 
 // addRepair says which update a pull request repairs, if peephole made its head.
+// What the bot wrote about that update takes the place of the description, in
+// which the agent that made the repair speaks for it.
 func (g gatherer) addRepair(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
 	if g.repairs == nil || g.policy.IsBot(pull.Author.ID) {
 		return nil
@@ -227,11 +229,12 @@ func (g gatherer) addRepair(ctx context.Context, pull github.PullRequest, snapsh
 		return err
 	}
 	snapshot.Repair = &facts.Repair{Number: recorded.Carried, HeadSHA: recorded.CarriedSHA}
+	snapshot.Description = ""
 	carried, err := g.gitHub.PullRequest(ctx, snapshot.Subject.Repository, recorded.Carried)
 	if err != nil {
 		return err
 	}
-	snapshot.Repair.Current = carried.Open
+	snapshot.Repair.Current, snapshot.Description = carried.Open, shorten(carried.Description)
 	return nil
 }
 

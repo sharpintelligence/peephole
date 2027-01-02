@@ -53,7 +53,8 @@ func TestARepairGoesThroughTheSameStepsAsAnUpdate(t *testing.T) {
 	const made = "3333333333333333333333333333333333333333"
 	own := facts.Account{ID: ownID, Login: "peephole[bot]"}
 	pull := f.gitHub.pulls[0]
-	pull.Number, pull.HeadSHA, pull.Author, pull.HeadBranch = 9, made, own, "agent/peephole/repair-7"
+	pull.Number, pull.HeadSHA, pull.Author, pull.HeadBranch, pull.Description = 9, made, own, "agent/peephole/repair-7", "The agent's words"
+	f.gitHub.pulls[0].Description = "The bot's words"
 	f.gitHub.pulls = append(f.gitHub.pulls, pull)
 	f.gitHub.checks[0].State = facts.CheckPassed
 	f.gitHub.comparison.Commits = []facts.Commit{{SHA: made, Verified: true, Origin: facts.OriginForge, Author: ownID}}
@@ -73,14 +74,24 @@ func TestARepairGoesThroughTheSameStepsAsAnUpdate(t *testing.T) {
 	if latest := f.latest(t); latest.number != 9 || latest.outcome != policy.Merge {
 		t.Fatalf("latest = %+v", latest)
 	}
+	var description string
+	if err := f.pool.QueryRow(t.Context(), `SELECT coalesce(facts->>'unverified_description', '') FROM decisions WHERE number = 9 ORDER BY id DESC LIMIT 1`).Scan(&description); err != nil || description != "The bot's words" {
+		t.Errorf("described as %q, %v", description, err)
+	}
 	f.gitHub.gone = []github.PullRequest{{Number: 7}}
 	f.gitHub.pulls = f.gitHub.pulls[1:]
 	f.poll(t)
 	if latest := f.latest(t); latest.number != 9 || latest.outcome != policy.Hold || latest.codes != "repair-outdated" {
 		t.Errorf("latest = %+v", latest)
 	}
+	last := &f.gitHub.pulls[len(f.gitHub.pulls)-1]
+	last.Mergeable = nil
+	f.poll(t)
+	if standing, err := f.database.StandingRepairs(t.Context()); err != nil || len(standing) != 1 || standing[0].Leftover != "" {
+		t.Errorf("left before GitHub looked at it: %+v, %v", standing, err)
+	}
 	conflict := false
-	f.gitHub.pulls[len(f.gitHub.pulls)-1].Mergeable = &conflict
+	last.Mergeable = &conflict
 	f.poll(t)
 	if standing, err := f.database.StandingRepairs(t.Context()); err != nil || len(standing) != 1 || standing[0].Leftover == "" {
 		t.Errorf("standing = %+v, %v", standing, err)

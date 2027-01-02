@@ -30,8 +30,8 @@ const (
 	defaultTick   = time.Minute
 	leaseName     = "repair-jobs"
 	leaseDuration = 10 * time.Minute
-	shortSHA      = 12
 	maxFiles      = 100
+	maxAge        = 7 * 24 * time.Hour
 	leftoverMark  = "**peephole closed this repair.**"
 
 	proposed = "proposed"
@@ -79,20 +79,23 @@ type Branches interface {
 	Retire(ctx context.Context, repository, branch string, number int, mark, reason string, closed bool) (bool, error)
 }
 
-// Options configure a Desk. AtOnce is how many repairs are worked on at once.
+// Options configure a Desk. AtOnce is how many jobs run at once. Orders for
+// repositories that are not in Repositories wait.
 type Options struct {
-	Store     Store
-	Jobs      Jobs
-	Reader    Reader
-	Branches  Branches
-	Prefix    string
-	Agent     string
-	TimeLimit time.Duration
-	AtOnce    int
-	Owner     string
-	Logger    *slog.Logger
-	Metrics   *metrics.Registry
-	Tick      time.Duration
+	Store        Store
+	Jobs         Jobs
+	Reader       Reader
+	Branches     Branches
+	Prefix       string
+	Repositories []string
+	Agent        string
+	TimeLimit    time.Duration
+	AtOnce       int
+	Owner        string
+	Logger       *slog.Logger
+	Metrics      *metrics.Registry
+	Tick         time.Duration
+	Now          func() time.Time
 }
 
 // Desk turns orders into jobs, and what the jobs made into pull requests.
@@ -105,6 +108,9 @@ type Desk struct {
 func New(options Options) *Desk {
 	if options.Tick == 0 {
 		options.Tick = defaultTick
+	}
+	if options.Now == nil {
+		options.Now = time.Now
 	}
 	return &Desk{Options: options, results: options.Metrics.NewCounter("peephole_repairs_total", "Jobs that repaired an update by result.", "result")}
 }
@@ -144,12 +150,15 @@ func (d *Desk) Once(ctx context.Context) error {
 	}
 	working := 0
 	for _, order := range wanted {
-		if working == d.AtOnce {
-			break
+		if !slices.ContainsFunc(d.Repositories, func(name string) bool { return strings.EqualFold(name, order.Order.Repository) }) {
+			continue
 		}
-		occupies := true
+		if _, held, err := d.Store.Acquire(ctx, leaseName, d.Owner, leaseDuration); err != nil || !held {
+			return err
+		}
+		occupies := false
 		err := guard.Call(ctx, d.Logger, fmt.Sprintf("repair %d", order.ID), func() (err error) {
-			occupies, err = d.advance(ctx, order, listed)
+			occupies, err = d.advance(ctx, order, listed, working < d.AtOnce)
 			return err
 		})
 		if err != nil {
@@ -166,16 +175,23 @@ func described(order store.Repair) []any {
 	return []any{"repair", order.ID, "repository", order.Order.Repository, "number", order.Order.Number, "head", order.Order.HeadSHA}
 }
 
-// advance reports whether the order still takes up one of the places.
-func (d *Desk) advance(ctx context.Context, order store.Repair, listed []jobs.Job) (occupies bool, err error) {
+// advance reports whether a job works on the order. With mayStart it starts
+// one where there is none. An order that gets nowhere for long, such as one
+// that the service or GitHub keeps refusing, is given up.
+func (d *Desk) advance(ctx context.Context, order store.Repair, listed []jobs.Job, mayStart bool) (occupies bool, err error) {
 	key := fmt.Sprintf("repair-%d-%d", order.ID, order.Attempts)
 	index := slices.IndexFunc(listed, func(job jobs.Job) bool { return job.Key == key })
+	running := index >= 0 && !listed[index].State.Ended()
+	if !running && d.Now().Sub(order.WantedAt) > maxAge {
+		d.results.Increment(gaveUp)
+		return false, d.Store.GiveUpRepair(ctx, order.ID, "it came to nothing for a week")
+	}
 	live, err := d.Reader.PullRequest(ctx, order.Order.Repository, order.Order.Number)
 	if err != nil {
-		return true, err
+		return running, err
 	}
 	if !live.Open || live.HeadSHA != order.Order.HeadSHA || live.BaseBranch != order.Order.BaseBranch {
-		if index >= 0 && !listed[index].State.Ended() {
+		if running {
 			if err := d.Jobs.Cancel(ctx, listed[index].ID); err != nil {
 				return true, err
 			}
@@ -183,19 +199,23 @@ func (d *Desk) advance(ctx context.Context, order store.Repair, listed []jobs.Jo
 		d.results.Increment(outdated)
 		return false, d.Store.OutdateRepair(ctx, order.ID, "the pull request was closed or moved on")
 	}
-	if index < 0 {
-		return d.start(ctx, order, key)
-	}
-	if !listed[index].State.Ended() {
+	if running {
 		return true, nil
+	}
+	if index < 0 {
+		if !mayStart {
+			return false, nil
+		}
+		return d.start(ctx, order, key)
 	}
 	job, err := d.Jobs.Get(ctx, listed[index].ID)
 	if err != nil {
-		return true, err
+		return false, err
 	}
 	return false, d.finish(ctx, order, job)
 }
 
+// start reports whether a job was started. A service that is full is no error.
 func (d *Desk) start(ctx context.Context, order store.Repair, key string) (bool, error) {
 	task, err := order.Order.Task()
 	if err != nil {
@@ -206,10 +226,10 @@ func (d *Desk) start(ctx context.Context, order store.Repair, key string) (bool,
 		Task: task, TimeLimitSeconds: int(d.TimeLimit.Seconds()), ResultSchema: repair.Schema(),
 	})
 	if errors.Is(err, jobs.ErrBusy) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
-		return true, err
+		return false, err
 	}
 	d.Logger.InfoContext(ctx, "repair handed to a job", append(described(order), "job", job.ID, "attempt", order.Attempts+1)...)
 	return true, nil
@@ -218,12 +238,12 @@ func (d *Desk) start(ctx context.Context, order store.Repair, key string) (bool,
 // finish settles an order whose job has ended. A failure to read or write
 // GitHub settles nothing, so that the next round tries again with the same job.
 func (d *Desk) finish(ctx context.Context, order store.Repair, job jobs.Job) error {
-	summary, problem := "", fmt.Errorf("the job %s %s: %s", job.ID, job.State, job.Error)
+	head, summary, problem := "", "", fmt.Errorf("the job %s %s: %s", job.ID, job.State, job.Error)
 	if job.State == jobs.Succeeded {
-		summary, problem = repair.Read(job.Result)
+		head, summary, problem = repair.Read(job.Result)
 	}
 	if problem == nil {
-		pull, commit, err := d.propose(ctx, order, job, summary)
+		pull, commit, err := d.propose(ctx, order, job, head, summary)
 		if err == nil {
 			d.results.Increment(proposed)
 			d.Logger.InfoContext(ctx, "proposed a repair", append(described(order), "job", job.ID, "pull_request", pull, "commit", commit)...)
@@ -249,32 +269,37 @@ func (d *Desk) finish(ctx context.Context, order store.Repair, job jobs.Job) err
 }
 
 // propose makes one commit of all that the agent's branch changes, the bot's
-// work included, and opens a pull request with it. Each commit of the bot has a
-// branch of its own, so a second try finds what the first one left.
-func (d *Desk) propose(ctx context.Context, order store.Repair, job jobs.Job, summary string) (pull int, commit string, err error) {
+// work included, and opens a pull request with it. The branch has to be at the
+// commit that the agent named, so that nobody else's push to it becomes
+// peephole's work. Each order has a branch of its own, so a second try finds
+// what the first one left.
+func (d *Desk) propose(ctx context.Context, order store.Repair, job jobs.Job, head, summary string) (pull int, commit string, err error) {
 	bot := order.Order
-	head, err := d.Reader.BranchHead(ctx, bot.Repository, job.Branch())
+	pushed, err := d.Reader.BranchHead(ctx, bot.Repository, job.Branch())
 	if errors.Is(err, github.ErrNotFound) {
 		return 0, "", fmt.Errorf("%w: it pushed nothing", errUnusable)
 	}
 	if err != nil {
 		return 0, "", err
 	}
+	if pushed != head {
+		return 0, "", fmt.Errorf("%w: its branch is at another commit than the one it named", errUnusable)
+	}
 	added, err := d.Reader.Compare(ctx, bot.Repository, bot.HeadSHA, head)
 	if err != nil {
-		return 0, "", err
+		return 0, "", uncompared(err)
 	}
 	if added.MergeBase != bot.HeadSHA || len(added.Files) == 0 {
 		return 0, "", fmt.Errorf("%w: it does not add anything to the bot's commit", errUnusable)
 	}
 	whole, err := d.Reader.Compare(ctx, bot.Repository, bot.BaseBranch, head)
 	if err != nil {
+		return 0, "", uncompared(err)
+	}
+	if err := usable(whole.Files); err != nil {
 		return 0, "", err
 	}
-	if err := usable(added.Files); err != nil {
-		return 0, "", err
-	}
-	branch := d.branch(bot.Number, bot.HeadSHA)
+	branch := d.branch(bot.Number, order.ID)
 	pulls, err := d.Branches.Pulls(ctx, bot.Repository, branch)
 	if err != nil {
 		return 0, "", err
@@ -297,8 +322,17 @@ func (d *Desk) propose(ctx context.Context, order store.Repair, job jobs.Job, su
 	return opened.Number, commit, err
 }
 
-func (d *Desk) branch(number int, head string) string {
-	return fmt.Sprintf("%srepair-%d-%s", d.Prefix, number, head[:min(len(head), shortSHA)])
+func (d *Desk) branch(number int, order int64) string {
+	return fmt.Sprintf("%srepair-%d-%d", d.Prefix, number, order)
+}
+
+// uncompared tells a comparison that GitHub answered, but not in full, from a
+// failure that passes. One reason is a branch without any commit of its own.
+func uncompared(err error) error {
+	if errors.Is(err, github.ErrIncomplete) || errors.Is(err, github.ErrNotFound) {
+		return fmt.Errorf("%w: %w", errUnusable, err)
+	}
+	return err
 }
 
 // closeLeftovers closes the repairs that nobody needs any more, above all
@@ -324,7 +358,7 @@ func (d *Desk) closeLeftover(ctx context.Context, found store.StandingRepair) er
 		}
 		reason = fmt.Sprintf("#%d is no longer open", found.Carried)
 	}
-	closed, err := d.Branches.Retire(ctx, found.Repository, d.branch(found.Carried, found.CarriedSHA), found.PullRequest, leftoverMark, safetext.Code(reason, maxShownReason), true)
+	closed, err := d.Branches.Retire(ctx, found.Repository, d.branch(found.Carried, found.ID), found.PullRequest, leftoverMark, safetext.Code(reason, maxShownReason), true)
 	if err != nil {
 		return err
 	}

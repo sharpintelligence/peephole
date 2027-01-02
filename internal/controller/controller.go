@@ -90,8 +90,8 @@ type Repairs interface {
 // by Run, so that neither a decision nor a merge waits for one. Without Inner,
 // an action that moves a pin inside goes to a person.
 // Without Repairs, or for repositories not in RepairRepositories, no agent is
-// asked to repair an update. Without Repairs the pull request of a repair is
-// nobody's that peephole knows, so it is not looked at.
+// asked to repair an update. The pull request of a repair is not
+// looked at there either.
 // PinRules only word the reason for a version whose checksums stayed, also
 // when no fix is proposed.
 type Options struct {

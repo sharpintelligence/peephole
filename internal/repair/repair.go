@@ -64,28 +64,32 @@ func (o Order) Task() (string, error) {
 
 // Schema is the JSON Schema of the result.
 func Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["repaired","summary"],"properties":{"repaired":{"type":"boolean"},"summary":{"type":"string","minLength":1,"maxLength":2000}}}`)
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["repaired","summary"],"properties":{"repaired":{"type":"boolean"},"commit":{"type":"string","pattern":"^[0-9a-f]{40}$"},"summary":{"type":"string","minLength":1,"maxLength":2000}}}`)
 }
 
-// Read returns what the agent says it changed, or an error that wraps
+// Read returns the commit that the agent pushed and what it says it changed, or an error that wraps
 // ErrNotRepaired with what it says is in the way. An agent wrote it: whether it
 // is true shows only when the result is checked like every other update.
-func Read(result []byte) (string, error) {
+func Read(result []byte) (commit, summary string, err error) {
 	var said struct {
 		Repaired *bool  `json:"repaired"`
+		Commit   string `json:"commit"`
 		Summary  string `json:"summary"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(result))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&said); err != nil || said.Repaired == nil {
-		return "", errors.New("the result is not the JSON object that was asked for")
+		return "", "", errors.New("the result is not the JSON object that was asked for")
 	}
-	summary := safetext.Line(said.Summary, maxSummary)
+	summary = safetext.Line(said.Summary, maxSummary)
 	if strings.TrimSpace(summary) == "" {
-		return "", errors.New("the result does not say what was done")
+		return "", "", errors.New("the result does not say what was done")
 	}
 	if !*said.Repaired {
-		return "", fmt.Errorf("%w: %s", ErrNotRepaired, summary)
+		return "", "", fmt.Errorf("%w: %s", ErrNotRepaired, summary)
 	}
-	return summary, nil
+	if said.Commit == "" {
+		return "", "", errors.New("the result does not name the commit that was pushed")
+	}
+	return said.Commit, summary, nil
 }

@@ -100,14 +100,14 @@ fixes:
 | `time_limit` | How long one job may take, `1h` by default and at most `2h` |
 | `at_once` | How many repairs are worked on at once, `1` by default |
 
-1. peephole asks for a repair once per commit of the bot, when no check runs any more and nothing else about the update is for a person. An update that changes anything in `.github` is not repaired.
-2. The agent starts from the bot's commit and pushes a branch of the job service. If the job fails or pushes nothing that can be used, peephole tries again, three jobs in all. If the agent says that it cannot be done, that is the end.
+1. peephole asks for a repair when no check runs any more and nothing else about the update is for a person. It asks once per commit of the bot and at most five times a week for one update, and an update that was given up rests for a week. An update that changes anything in `.github` is not repaired.
+2. The agent starts from the bot's commit, brings it up to date with the base branch and pushes a branch of the job service. Its result names the commit that it pushed, and peephole uses nothing else from that branch. If the job fails or pushes nothing that can be used, peephole tries again, three jobs in all. If the agent says that it cannot be done, no other job follows.
 3. peephole makes one commit of its own from the bot's change and the repair, and opens a pull request under `branch_prefix`. A result that changes anything in `.github`, or more than 100 files, is not used.
 4. That pull request takes the same way as the bot's: the same checks, a new review and the same soak. This holds only for the exact commit that peephole recorded. After a push by anyone else, a person decides.
 
-A repair stays when the bot only brings its branch up to date. peephole closes it when the bot's pull request is no longer open, when a newer version was repaired, or when the base branch changed the same lock file or conflicts with it. In the last case the bot's next commit is repaired.
+A repair stays when the bot only brings its branch up to date. peephole closes it when the bot's pull request is no longer open, when a newer version was repaired, or when the base branch changed the same lock file or conflicts with it. In the last case the update is repaired anew.
 
-Without `agents`, open repairs are no longer looked at, and a person merges or closes them.
+Without `agents`, or for a repository taken out of its list, open repairs are no longer looked at, and a person merges or closes them.
 
 ## Downloads outside GitHub releases
 

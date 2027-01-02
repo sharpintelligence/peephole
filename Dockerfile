@@ -4,7 +4,7 @@ ARG KUSTOMIZE_VERSION=5.8.3
 ARG SYFT_VERSION=1.58.0
 ARG GRYPE_VERSION=0.124.0
 ARG UV_VERSION=0.13.5
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
@@ -38,7 +38,7 @@ ADD --checksum=sha256:9867b76482cfc6d25b546abc1d2b5a32bd137505aba640649b4b378f64
 
 FROM render-archives-${TARGETARCH} AS render-archives
 
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS render-unpacked
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS render-unpacked
 COPY --from=render-archives / /archives/
 RUN mkdir /out && tar -xzf /archives/helm.tar.gz -C /out --strip-components=1 && tar -xzf /archives/kustomize.tar.gz -C /out kustomize
 
@@ -65,7 +65,7 @@ ADD --checksum=sha256:aa47fcf12b17facbb55c7d620ce2eb819e2bc4a2fd3f1b5a67c416532c
 
 FROM scanners-${TARGETARCH} AS scanner-archives
 
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS scanners
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS scanners
 COPY --from=scanner-archives / /archives/
 RUN mkdir -p /out/scanners /out/work && tar -xzf /archives/syft.tar.gz -C /out/scanners syft && tar -xzf /archives/grype.tar.gz -C /out/scanners grype
 
@@ -89,7 +89,7 @@ ADD --checksum=sha256:7906c79adb21c81abd559841ba76bb1d9af9d791acac7a041b2972e03a
 
 FROM lock-archives-${TARGETARCH} AS lock-archives
 
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS lock-unpacked
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS lock-unpacked
 COPY --from=lock-archives / /archives/
 RUN mkdir /out && tar -xzf /archives/uv.tar.gz -C /out --strip-components=1
 

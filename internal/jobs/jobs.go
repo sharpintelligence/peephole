@@ -23,6 +23,9 @@ import (
 const (
 	// ModelOnly is the access of a job that reaches a model and nothing else.
 	ModelOnly = "model-only"
+	// Repository is the access of a job that also reaches the internet and one
+	// repository, in which it can push one branch of its own: see Job.Branch.
+	Repository = "repo"
 	// MaxTaskBytes is the longest task the service takes.
 	MaxTaskBytes = 100 << 10
 
@@ -49,11 +52,13 @@ const (
 func (s State) Ended() bool { return s == Succeeded || s == Failed || s == Cancelled }
 
 // Request describes a job. The service starts one job for each Key, however
-// often it is asked.
+// often it is asked. A job with a Repository starts at its Commit, which it needs.
 type Request struct {
 	Key              string          `json:"key"`
 	Title            string          `json:"title"`
 	Access           string          `json:"access"`
+	Repository       string          `json:"repository,omitempty"`
+	Commit           string          `json:"commit,omitempty"`
 	Agent            string          `json:"agent"`
 	Task             string          `json:"task"`
 	TimeLimitSeconds int             `json:"time_limit_seconds"`
@@ -69,6 +74,9 @@ type Job struct {
 	Error  string          `json:"error"`
 	Result json.RawMessage `json:"result"`
 }
+
+// Branch is the one branch that a job with a repository can push.
+func (j Job) Branch() string { return "agent/jobs/" + j.ID }
 
 // Client calls the service.
 type Client struct {

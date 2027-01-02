@@ -105,3 +105,11 @@ func TestNothingIsSentWithoutATokenOrOutOfTheCluster(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+func TestTheBranchOfAJob(t *testing.T) {
+	t.Parallel()
+
+	if branch := (jobs.Job{ID: "k7x2"}).Branch(); branch != "agent/jobs/k7x2" {
+		t.Errorf("branch = %s", branch)
+	}
+}

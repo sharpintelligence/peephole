@@ -34,6 +34,7 @@ const (
 	ForeignRepository   Code = "foreign-repository"
 	UnexpectedBase      Code = "unexpected-base"
 	ForeignPush         Code = "foreign-push"
+	RepairOutdated      Code = "repair-outdated"
 	PushHistoryBehind   Code = "push-history-behind"
 	UnverifiedCommit    Code = "unverified-commit"
 	WorkflowChange      Code = "workflow-change"
@@ -124,6 +125,7 @@ var compiledChecks = []compiledCheck{
 	{ForeignRepository, NeedsPerson, examination.foreignRepository},
 	{UnexpectedBase, NeedsPerson, examination.unexpectedBase},
 	{ForeignPush, NeedsPerson, examination.foreignPush},
+	{RepairOutdated, Hold, examination.repairOutdated},
 	{PushHistoryBehind, Hold, examination.pushHistoryBehind},
 	{UnverifiedCommit, NeedsPerson, examination.unverifiedCommit},
 	{WorkflowChange, NeedsPerson, examination.workflowChange},
@@ -262,9 +264,16 @@ func (e examination) conflict() []string {
 }
 
 // isBot reports whether an account is the bot that opened the pull request. The
-// work of another bot on it is as foreign as that of anyone else.
+// work of another bot on it is as foreign as that of anyone else. Where the head
+// is a commit that peephole recorded as its repair of an update, the account
+// that opened the pull request is peephole's own and counts in the bot's place.
 func (e examination) isBot(id int64) bool {
-	return id == e.snapshot.Author.ID && e.policy.IsBot(id)
+	return id == e.snapshot.Author.ID && (e.policy.IsBot(id) || e.snapshot.Repair != nil)
+}
+
+func (e examination) repairOutdated() []string {
+	carried := e.snapshot.Repair
+	return one(carried != nil && !carried.Current, "#%d, which this repairs, is no longer open", cmp.Or(carried, &facts.Repair{}).Number)
 }
 
 func (e examination) botNames() string {

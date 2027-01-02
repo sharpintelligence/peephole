@@ -95,6 +95,7 @@ func compiledRefusals() []refusal {
 		{"somebody else pushed", policy.ForeignPush, policy.NeedsPerson, func(s *facts.Snapshot) {
 			s.Pushes = append(s.Pushes, facts.Push{Actor: facts.Account{ID: strangerID, Login: "mallory"}, After: "old"})
 		}},
+		{"the repaired pull request is gone", policy.RepairOutdated, policy.Hold, func(s *facts.Snapshot) { s.Repair = &facts.Repair{Number: 3} }},
 		{"pusher unknown", policy.ForeignPush, policy.NeedsPerson, func(s *facts.Snapshot) { s.Pushes[0].Actor = facts.Account{} }},
 		{"push history ends earlier", policy.PushHistoryBehind, policy.Hold, func(s *facts.Snapshot) { s.Pushes[0].After = "older" }},
 		{"push history empty", policy.PushHistoryBehind, policy.Hold, func(s *facts.Snapshot) { s.Pushes = nil }},

@@ -376,3 +376,35 @@ func TestDefaultBranch(t *testing.T) {
 		t.Fatalf("a missing repository: %v", err)
 	}
 }
+
+func TestSquashKeepsNothingBetweenTheParentAndTheFiles(t *testing.T) {
+	t.Parallel()
+
+	git := &fakeGit{}
+	branches, err := newClient(t, git).Branches("agent/peephole/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := branches.Squash(t.Context(), "acme/shop", fixBranch, "base", "bothead", "Update web", false)
+	if err != nil || made != "commit1" {
+		t.Fatalf("made %q, %v", made, err)
+	}
+	if len(git.writes) != 2 {
+		t.Fatalf("writes = %+v", git.writes)
+	}
+	commit := git.writes[0].Payload
+	if parents, _ := commit["parents"].([]any); commit["tree"] != "bottree" || len(parents) != 1 || parents[0] != "base" || commit["author"] != nil {
+		t.Errorf("commit = %v", commit)
+	}
+	if git.writes[1].Payload["sha"] != "commit1" {
+		t.Errorf("branch = %v", git.writes[1])
+	}
+	for name, source := range map[string]string{"bot/branch": "bothead", fixBranch: "treeless"} {
+		if _, err := branches.Squash(t.Context(), "acme/shop", name, "base", source, "Update web", false); err == nil {
+			t.Errorf("wrote %s from %s", name, source)
+		}
+	}
+	if len(git.writes) != 2 {
+		t.Errorf("a refused call wrote: %+v", git.writes[2:])
+	}
+}

@@ -176,18 +176,41 @@ func (b Branches) Push(ctx context.Context, repository, branch, parent string, f
 		}
 		entries = append(entries, treeEntry{Path: file.Path, Mode: file.Mode, Type: blobType, SHA: blob.SHA})
 	}
-	var tree, commit struct {
+	var tree struct {
 		SHA string `json:"sha"`
 	}
 	if err := b.post(ctx, repository, &tree, map[string]any{"base_tree": base.Tree.SHA, "tree": entries}, "git", "trees"); err != nil {
 		return "", fmt.Errorf("write tree: %w", err)
 	}
-	if err := b.post(ctx, repository, &commit, map[string]any{"message": message, "tree": tree.SHA, "parents": []string{parent}}, "git", "commits"); err != nil {
+	return b.commit(ctx, repository, branch, parent, tree.SHA, message, replace)
+}
+
+// Squash makes one commit on top of parent with the files that the commit
+// source has, and points the branch at it, as Push does. Neither source nor
+// anything between the two is part of the branch, so all of it is peephole's
+// own work, which GitHub signs.
+func (b Branches) Squash(ctx context.Context, repository, branch, parent, source, message string, replace bool) (string, error) {
+	if err := b.own(branch); err != nil {
+		return "", err
+	}
+	finished, err := b.gitCommit(ctx, repository, source)
+	if err != nil {
+		return "", err
+	}
+	return b.commit(ctx, repository, branch, parent, finished.Tree.SHA, message, replace)
+}
+
+func (b Branches) commit(ctx context.Context, repository, branch, parent, tree, message string, replace bool) (string, error) {
+	var commit struct {
+		SHA string `json:"sha"`
+	}
+	if err := b.post(ctx, repository, &commit, map[string]any{"message": message, "tree": tree, "parents": []string{parent}}, "git", "commits"); err != nil {
 		return "", fmt.Errorf("write commit: %w", err)
 	}
 	var moved struct {
 		Ref string `json:"ref"`
 	}
+	var err error
 	if replace {
 		err = b.client.write(ctx, repository, http.MethodPatch, b.refAddress(repository, "refs", branch), map[string]any{"sha": commit.SHA, "force": true}, &moved)
 	} else {

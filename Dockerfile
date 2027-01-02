@@ -3,7 +3,7 @@ ARG HELM_VERSION=4.3.3
 ARG KUSTOMIZE_VERSION=5.8.3
 ARG SYFT_VERSION=1.58.0
 ARG GRYPE_VERSION=0.124.0
-ARG UV_VERSION=0.13.5
+ARG UV_VERSION=0.14.0
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
 ARG TARGETOS
 ARG TARGETARCH
@@ -81,11 +81,11 @@ ENTRYPOINT ["/usr/local/bin/peephole", "scan-worker", "--work-dir", "/work"]
 
 FROM scratch AS lock-archives-amd64
 ARG UV_VERSION
-ADD --checksum=sha256:57ef9d9ccb01fb1bd998df995b0dd221b52f7d7841fbea93f2d4463bf61fb7a9 https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-musl.tar.gz /uv.tar.gz
+ADD --checksum=sha256:faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08 https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-musl.tar.gz /uv.tar.gz
 
 FROM scratch AS lock-archives-arm64
 ARG UV_VERSION
-ADD --checksum=sha256:7906c79adb21c81abd559841ba76bb1d9af9d791acac7a041b2972e03ae16538 https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-aarch64-unknown-linux-musl.tar.gz /uv.tar.gz
+ADD --checksum=sha256:b2e6fd5c9810c7a510850c23d53b673c46c38cbdf88c20c20a4e2f2fcc6c699c https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-aarch64-unknown-linux-musl.tar.gz /uv.tar.gz
 
 FROM lock-archives-${TARGETARCH} AS lock-archives
 
